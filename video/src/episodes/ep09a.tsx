@@ -13,11 +13,11 @@ export default script(
   [
     // l'onde est déjà en train de se dessiner à l'image 0, puis chaque élément arrive avec sa phrase
     planTableau(0, 11.6, schema({ ligne: a(-0.4), haut: a(-0.2), bas: a(2.6), noeuds: a(4.7), ventre: a(6.8), formule: a(8.8), cercles: true }), AVANCE),
-    planVictoire(11.6, 13.9),
-    planAide(13.9, 16.3),
-    planDemande(16.3, 17.9),
-    planHugo(17.9, 20.3),
-    planQuestion(20.3, 22.6),
+    planVictoire(11.6, 14.4),
+    planAide(14.4, 17.6),
+    planDemande(17.6, 19.2),
+    planHugo(19.2, 21.6),
+    planQuestion(21.6, 23.9),
   ],
   {
     accroche: true,

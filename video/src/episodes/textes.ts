@@ -141,18 +141,18 @@ export const TEXTES: Record<string, { titre: string; duree: number; lignes: Lign
   // Durées calées sur la voix ElevenLabs mesurée (voix + ~0,4 s) : pas besoin de --caler.
   ep09a: {
     titre: "Hugo · défi 10 s",
-    duree: 24.6,
+    duree: 25.9,
     lignes: [
       { de: 0, a: 2.5, bulle: "Les ondes stationnaires en *10 secondes*", voix: "Les ondes stationnaires, en dix secondes. Top !" },
       { de: 2.5, a: 4.6, bulle: "Une onde qui fait *l'aller-retour*", voix: "Une onde qui fait l'aller-retour sur une corde." },
       { de: 4.6, a: 6.7, bulle: "Ce qui ne bouge jamais : les *nœuds*", voix: "Les points qui ne bougent jamais : les nœuds." },
       { de: 6.7, a: 8.7, bulle: "Ce qui bouge le plus : les *ventres*", voix: "Ceux qui bougent le plus : les ventres." },
       { de: 8.7, a: 11.6, bulle: "Un nœud tous les *λ/2*. Validé !", voix: "Un nœud tous les lambda sur deux. Validé !" },
-      { de: 11.6, a: 13.9, bulle: "C'est *Hugo*, en L3, qui m'a expliqué.", voix: "C'est Hugo, un L3, qui m'a expliqué ça." },
-      { de: 13.9, a: 16.3, bulle: "Onglet *Trouver de l'aide*", voix: "Je l'ai trouvé dans l'onglet « Trouver de l'aide »." },
-      { de: 16.3, a: 17.9, bulle: "Tu dis *où* tu bloques.", voix: "Tu dis où tu bloques." },
-      { de: 17.9, a: 20.3, bulle: "Il accepte *s'il a le temps*. Gratuit.", voix: "Il accepte s'il a le temps. Et c'est gratuit." },
-      { de: 20.3, a: 22.6, bulle: "Tu bloques sur quoi ? *Dis-le* 👇", voix: "Tu bloques sur quoi ? Dis-le en commentaire." },
+      { de: 11.6, a: 14.4, bulle: "Grâce à Hugo, trouvé sur *BuddyEtude*.", voix: "Grâce à Hugo, un L3 que j'ai trouvé sur BuddyEtude." },
+      { de: 14.4, a: 17.6, bulle: "Onglet *Trouver de l'aide*", voix: "Dans l'onglet « Trouver de l'aide », tu choisis un étudiant avancé." },
+      { de: 17.6, a: 19.2, bulle: "Tu dis *où* tu bloques.", voix: "Tu dis où tu bloques." },
+      { de: 19.2, a: 21.6, bulle: "Il accepte *s'il a le temps*. Gratuit.", voix: "Il accepte s'il a le temps. Et c'est gratuit." },
+      { de: 21.6, a: 23.9, bulle: "Tu bloques sur quoi ? *Dis-le* 👇", voix: "Tu bloques sur quoi ? Dis-le en commentaire." },
     ],
   },
   ep09b: {
