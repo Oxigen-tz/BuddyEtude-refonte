@@ -8,8 +8,9 @@ import { POLICE_TEXTE, POLICE_TITRE, Phrase, ZONE } from "./SousTitre";
 
 const SAISIE = 7; // images de « … » avant le texte
 
-const Surligne: React.FC<{ texte: string; debut: number }> = ({ texte, debut }) => {
+const Surligne: React.FC<{ texte: string; debut: number; citron?: boolean }> = ({ texte, debut, citron }) => {
   const f = useCurrentFrame();
+  if (citron) return <span style={{ color: C.citron }}>{texte}</span>;
   const p = interpolate(f, [debut, debut + 8], [0, 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <span
@@ -31,7 +32,9 @@ const Surligne: React.FC<{ texte: string; debut: number }> = ({ texte, debut }) 
   );
 };
 
-export const BulleTexte: React.FC<{ phrases: Phrase[]; y?: number }> = ({ phrases, y = ZONE.haut + 10 }) => {
+/** accroche : la 1re phrase (celle qui commence à 0) est affichée en entier dès l'image 0, plus grande, sans « … ».
+ *  citron : mots-clés en texte citron au lieu du surligneur. */
+export const BulleTexte: React.FC<{ phrases: Phrase[]; y?: number; accroche?: boolean; citron?: boolean }> = ({ phrases, y = ZONE.haut + 10, accroche, citron }) => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
   const t = f / fps;
@@ -39,16 +42,17 @@ export const BulleTexte: React.FC<{ phrases: Phrase[]; y?: number }> = ({ phrase
   if (!p) return null;
   const d = Math.round(p.de * fps);
   const local = f - d;
-  const pop = spring({ frame: local, fps, config: { damping: 13, stiffness: 220, mass: 0.5 } });
+  const direct = accroche && p.de === 0;
+  const pop = direct ? 1 : spring({ frame: local, fps, config: { damping: 13, stiffness: 220, mass: 0.5 } });
   const sortie = interpolate(f, [p.a * fps - 4, p.a * fps], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  const ecrit = local < SAISIE;
+  const ecrit = !direct && local < SAISIE;
   return (
     <AbsoluteFill style={{ pointerEvents: "none" }}>
       <div style={{ position: "absolute", top: y, left: ZONE.gauche, width: ZONE.droite - ZONE.gauche, display: "flex", justifyContent: "center" }}>
         <div
           style={{
             position: "relative",
-            maxWidth: 780,
+            maxWidth: direct ? 840 : 780,
             padding: ecrit ? "26px 34px" : "24px 36px 28px",
             borderRadius: 40,
             borderBottomLeftRadius: 10,
@@ -79,7 +83,7 @@ export const BulleTexte: React.FC<{ phrases: Phrase[]; y?: number }> = ({ phrase
               style={{
                 fontFamily: POLICE_TITRE,
                 fontWeight: 800,
-                fontSize: 60,
+                fontSize: direct ? 78 : 60,
                 lineHeight: 1.12,
                 letterSpacing: "-0.02em",
                 color: "#fff",
@@ -90,9 +94,47 @@ export const BulleTexte: React.FC<{ phrases: Phrase[]; y?: number }> = ({ phrase
               {p.texte
                 .split(/(\*[^*]+\*)/g)
                 .filter(Boolean)
-                .map((m, i) => (m.startsWith("*") ? <Surligne key={i} texte={m.slice(1, -1)} debut={d + SAISIE + 3} /> : <span key={i}>{m}</span>))}
+                .map((m, i) => (m.startsWith("*") ? <Surligne key={i} texte={m.slice(1, -1)} debut={d + SAISIE + 3} citron={citron} /> : <span key={i}>{m}</span>))}
             </div>
           )}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+/** Chronomètre de défi : compte de `de` à `fin` (secondes de la vidéo), puis s'arrête et passe au citron avec ✓. */
+export const Chrono: React.FC<{ de: number; fin: number; jusqua: number; y?: number }> = ({ de, fin, jusqua, y = 560 }) => {
+  const f = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const t = f / fps;
+  if (t < de || t >= jusqua) return null;
+  const fini = t >= fin;
+  const ecoule = Math.min(t, fin) - de;
+  const clic = fini ? spring({ frame: f - fin * fps, fps, config: { damping: 7, stiffness: 260 } }) : 0;
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none" }}>
+      <div style={{ position: "absolute", top: y, left: ZONE.gauche, width: ZONE.droite - ZONE.gauche, display: "flex", justifyContent: "center" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 18,
+            padding: "14px 30px",
+            borderRadius: 999,
+            background: fini ? C.citron : "rgba(18,12,44,.92)",
+            color: fini ? "#14102e" : "#fff",
+            border: "3px solid rgba(220,244,107,.9)",
+            boxShadow: "0 16px 40px rgba(5,3,20,.55)",
+            fontFamily: POLICE_TITRE,
+            fontWeight: 800,
+            fontSize: 64,
+            fontVariantNumeric: "tabular-nums",
+            transform: `scale(${1 + 0.12 * Math.sin(clic * Math.PI)})`,
+          }}
+        >
+          <span style={{ width: 22, height: 22, borderRadius: 11, background: fini ? "#14102e" : "#ef4444", opacity: fini ? 1 : 0.5 + 0.5 * Math.round((Math.sin(t * 8) + 1) / 2) }} />
+          {ecoule.toFixed(1).replace(".", ",")} s{fini ? " ✓" : ""}
         </div>
       </div>
     </AbsoluteFill>

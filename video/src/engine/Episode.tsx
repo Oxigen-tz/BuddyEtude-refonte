@@ -36,11 +36,15 @@ export type Plan =
   | (Commun & { type: "chambre"; acteur: Acteur; mascotte?: MascotteDef; ambiance?: "nuit" | "sombre"; lampe?: number })
   | (Commun & { type: "amphi"; acteurs: Acteur[]; mascotte?: MascotteDef })
   | (Commun & { type: "bu"; acteur: Acteur; mascotte?: MascotteDef })
-  | (Commun & { type: "ui"; carte: CarteDef; mascotte?: boolean })
+  /** avance : la carte démarre déjà entrée (en secondes d'avance) — pour une 1re image déjà pleine. */
+  | (Commun & { type: "ui"; carte: CarteDef; mascotte?: boolean; avance?: number })
   | (Commun & { type: "noir" });
 
 export type Ligne = { de: number; a: number; bulle?: string; voix?: string; rythme?: number[] };
-export type Script = { id: string; titre: string; duree: number; plans: Plan[]; lignes: Ligne[] };
+/** Options d'affichage : accroche = la 1re bulle est là dès l'image 0, en grand ; citron = mots-clés en texte citron
+ *  (plutôt que surlignés) ; surcouche = élément 2D par-dessus tout (ex. : chronomètre). */
+export type OptionsScript = { accroche?: boolean; citron?: boolean; surcouche?: React.ReactNode };
+export type Script = { id: string; titre: string; duree: number; plans: Plan[]; lignes: Ligne[] } & OptionsScript;
 
 /* ------------------------------------------------------------------ outils */
 
@@ -198,7 +202,13 @@ const PlanRendu: React.FC<{ plan: Plan }> = ({ plan }) => {
         {plan.type !== "noir" && <Plan3D plan={plan} />}
         {plan.type === "ui" && (
           <AbsoluteFill style={{ top: 470, height: 1140, alignItems: "center", justifyContent: "center", paddingRight: 1080 - ZONE.droite - ZONE.gauche }}>
-            <CarteUI def={plan.carte} />
+            {plan.avance ? (
+              <Sequence from={-Math.round(plan.avance * fps)} layout="none">
+                <CarteUI def={plan.carte} />
+              </Sequence>
+            ) : (
+              <CarteUI def={plan.carte} />
+            )}
           </AbsoluteFill>
         )}
         {plan.incrust && f >= (plan.incrust.de ?? 0) * fps && (
@@ -237,7 +247,8 @@ export const Episode: React.FC<{ script: Script }> = ({ script }) => {
         </Sequence>
       ))}
       <Finition />
-      <BulleTexte phrases={script.lignes.filter((l) => l.bulle).map((l) => ({ de: l.de, a: l.a, texte: l.bulle! }))} />
+      {script.surcouche}
+      <BulleTexte phrases={script.lignes.filter((l) => l.bulle).map((l) => ({ de: l.de, a: l.a, texte: l.bulle! }))} accroche={script.accroche} citron={script.citron} />
       <FinSignature debut={fin} />
     </AbsoluteFill>
   );

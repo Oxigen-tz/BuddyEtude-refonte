@@ -1,5 +1,5 @@
 // Personnages récurrents de la série et petits raccourcis pour écrire les scripts.
-import { Acteur, Etat, Script } from "../engine/Episode";
+import { Acteur, Etat, OptionsScript, Script } from "../engine/Episode";
 import { TENUES } from "../engine/Personnage";
 import { FENETRES_DUO } from "../engine/Facade";
 import { V3 } from "../engine/outils3d";
@@ -25,4 +25,4 @@ export const RANG: Record<"g" | "c" | "d", Options> = {
 };
 
 /** Assemble un script à partir de ses plans et des textes de textes.ts. */
-export const script = (id: keyof typeof TEXTES, plans: Script["plans"]): Script => ({ id, titre: TEXTES[id].titre, duree: TEXTES[id].duree, lignes: TEXTES[id].lignes, plans });
+export const script = (id: keyof typeof TEXTES, plans: Script["plans"], options: OptionsScript = {}): Script => ({ id, titre: TEXTES[id].titre, duree: TEXTES[id].duree, lignes: TEXTES[id].lignes, plans, ...options });

@@ -137,6 +137,52 @@ export const TEXTES: Record<string, { titre: string; duree: number; lignes: Lign
       { de: 36, a: 38, bulle: "Tu bloques sur quoi *en ce moment* ? 👇", voix: "Tu bloques sur quoi, là ?" },
     ],
   },
+  // Épisode 9, trois hooks à tester l'un contre l'autre (même histoire, début différent).
+  // Durées calées sur la voix ElevenLabs mesurée (voix + ~0,4 s) : pas besoin de --caler.
+  ep09a: {
+    titre: "Hugo · défi 10 s",
+    duree: 24.6,
+    lignes: [
+      { de: 0, a: 2.5, bulle: "Les ondes stationnaires en *10 secondes*", voix: "Les ondes stationnaires, en dix secondes. Top !" },
+      { de: 2.5, a: 4.6, bulle: "Une onde qui fait *l'aller-retour*", voix: "Une onde qui fait l'aller-retour sur une corde." },
+      { de: 4.6, a: 6.7, bulle: "Ce qui ne bouge jamais : les *nœuds*", voix: "Les points qui ne bougent jamais : les nœuds." },
+      { de: 6.7, a: 8.7, bulle: "Ce qui bouge le plus : les *ventres*", voix: "Ceux qui bougent le plus : les ventres." },
+      { de: 8.7, a: 11.6, bulle: "Un nœud tous les *λ/2*. Validé !", voix: "Un nœud tous les lambda sur deux. Validé !" },
+      { de: 11.6, a: 13.9, bulle: "C'est *Hugo*, en L3, qui m'a expliqué.", voix: "C'est Hugo, un L3, qui m'a expliqué ça." },
+      { de: 13.9, a: 16.3, bulle: "Onglet *Trouver de l'aide*", voix: "Je l'ai trouvé dans l'onglet « Trouver de l'aide »." },
+      { de: 16.3, a: 17.9, bulle: "Tu dis *où* tu bloques.", voix: "Tu dis où tu bloques." },
+      { de: 17.9, a: 20.3, bulle: "Il accepte *s'il a le temps*. Gratuit.", voix: "Il accepte s'il a le temps. Et c'est gratuit." },
+      { de: 20.3, a: 22.6, bulle: "Tu bloques sur quoi ? *Dis-le* 👇", voix: "Tu bloques sur quoi ? Dis-le en commentaire." },
+    ],
+  },
+  ep09b: {
+    titre: "Hugo · résultat d'abord",
+    duree: 24.2,
+    lignes: [
+      { de: 0, a: 3.0, bulle: "Ce schéma m'a *débloquée*.", voix: "Ce schéma m'a débloquée en trente secondes." },
+      { de: 3.0, a: 5.7, bulle: "Il y a 10 min : *le néant*.", voix: "Il y a dix minutes, les ondes stationnaires, c'était le néant." },
+      { de: 5.7, a: 8.2, bulle: "Onglet *Trouver de l'aide*", voix: "Alors j'ai ouvert l'onglet « Trouver de l'aide »." },
+      { de: 8.2, a: 10.5, bulle: "Je dis *où* je bloque.", voix: "J'ai dit précisément où je bloquais." },
+      { de: 10.5, a: 13.7, bulle: "Hugo, L3, accepte *s'il a le temps*.", voix: "Hugo, en L3, a accepté. Rien d'obligatoire." },
+      { de: 13.7, a: 19.0, bulle: "Nœuds, ventres… *ah, d'accord.*", voix: "Il a dessiné l'onde, les nœuds, les ventres… et d'un coup, c'était logique." },
+      { de: 19.0, a: 20.6, bulle: "Un jour, *c'est toi* qui aideras.", voix: "Et un jour, c'est toi qui aideras." },
+      { de: 20.6, a: 22.2, bulle: "Tu bloques sur quoi ? 👇", voix: "Tu bloques sur quoi, là ?" },
+    ],
+  },
+  ep09c: {
+    titre: "Hugo · vous mentez",
+    duree: 25.3,
+    lignes: [
+      { de: 0, a: 4.8, bulle: "Les ondes stationnaires du 1er coup ? *Vous mentez.*", voix: "Ceux qui ont compris les ondes stationnaires du premier coup… vous mentez." },
+      { de: 4.8, a: 6.6, bulle: "Moi : *2 h* sur le même exo.", voix: "Moi, deux heures sur le même exo." },
+      { de: 6.6, a: 9.8, bulle: "J'ai demandé à *un L3*.", voix: "Alors j'ai demandé à un L3, dans l'onglet « Trouver de l'aide »." },
+      { de: 9.8, a: 11.3, bulle: "Je dis *où* je bloque.", voix: "Je lui dis où je bloque." },
+      { de: 11.3, a: 13.0, bulle: "Il accepte *s'il a le temps*.", voix: "Hugo accepte, s'il a le temps." },
+      { de: 13.0, a: 17.9, bulle: "Nœuds, ventres… *ah, d'accord.*", voix: "Il dessine l'onde, les nœuds, les ventres… et là, tout devient logique." },
+      { de: 17.9, a: 20.9, bulle: "Maintenant, moi aussi : *du 1er coup.*", voix: "Bon. Maintenant, moi aussi, j'ai compris du premier coup." },
+      { de: 20.9, a: 23.3, bulle: "Avoue : t'as *menti aussi* ? 👇", voix: "Et toi, avoue : t'as menti aussi ?" },
+    ],
+  },
   ep10: {
     titre: "Prépa",
     duree: 34,
