@@ -1,43 +1,104 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { db, storage } from "../firebase/config";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import {
-  doc, getDoc, setDoc, onSnapshot, collection, query, orderBy, addDoc, deleteDoc,
+  doc, getDoc, setDoc, onSnapshot, collection, query, orderBy, deleteDoc,
   serverTimestamp, writeBatch, updateDoc,
 } from "firebase/firestore";
 import { Button } from "@/components/ui/button";
 import { HexColorPicker } from "react-colorful";
 import { toast } from "sonner";
-import { X, Eraser, Pen, Trash2, Download, Circle, Palette, Plus, Undo2, Redo2, Type, ChevronLeft, ChevronRight, FileUp, FileMinus, Loader2 } from "lucide-react";
+import {
+  X, Eraser, Pen, Trash2, Download, Circle, Palette, Plus, Undo2, Redo2, Type, ChevronLeft, ChevronRight,
+  FileUp, FileMinus, Loader2, MousePointer2, PencilLine,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/AuthContext";
 import { pairMembers } from "@/lib/pairs";
 
 // Tableau blanc partagé par un binôme (whiteboards/<paire de uids>) ou par un groupe
 // (whiteboards/grp-<id du groupe>). Plusieurs pages (champ "page" des traits, pageCount du
-// tableau) ; un PDF importé devient une page par page du PDF, en fond (backgrounds).
-// Chaque trait est un document de la sous-collection "strokes" (et non plus une image entière
-// réécrite à chaque trait) : pas de limite d'1 Mo, pas de conflit quand les deux dessinent en
-// même temps, et "Défaire" n'annule que ses propres traits.
+// tableau) ; un PDF ou une photo importés deviennent des pages, en fond (backgrounds).
+// Chaque élément (trait ou texte) est un document de la sous-collection "strokes" : pas de limite
+// d'1 Mo, pas de conflit quand plusieurs dessinent en même temps.
+// Outils : sélection (déplacer, recolorer, redimensionner, supprimer un élément), stylo, texte
+// (cliquer sur un texte pour le modifier, le faire glisser pour le déplacer), gomme.
+// Défaire / Refaire portent sur MES actions de la séance (ajout, déplacement, modification,
+// suppression) ; au-delà, « Défaire » retire mon dernier trait de la page, comme avant.
 
 const CANVAS_WIDTH = 1200;
 const CANVAS_HEIGHT = 800;
 const BRUSH_SIZES = [2, 6, 12, 24];
-const FONT_SIZES = { 2: 16, 6: 24, 12: 36, 24: 64 };
+const FONT_SIZES = { 2: 16, 6: 24, 12: 36, 24: 64 };   // ≥ 16 px : l'iPhone ne zoome pas sur la saisie
+const LINE_HEIGHT = 1.25;
+const MAX_TEXT = 500;
 const MAX_POINTS = 6000;     // coordonnées par trait (x, y à la suite) : voir firestore.rules
 const MIN_DISTANCE = 2;      // en dessous, un point n'apporte rien et alourdit le trait
+const DRAG_THRESHOLD = 4;    // en dessous, c'est un clic et non un glisser
 const MAX_PAGES = 200;       // voir firestore.rules
 const MAX_PDF_PAGES = 20;    // pages importées par PDF
 const MAX_PDF_SIZE = 30 * 1024 * 1024;
 const MAX_IMAGE_SIZE = 25 * 1024 * 1024; // photo de téléphone en pleine résolution
 const PDF_RENDER_SCALE = 1.5; // fonds rendus en 1800 × 1200 pour rester nets
+const FIELD_DEFAULTS = { fontSize: 24, color: "ink", width: 6 };
 
 // "ink" = l'encre par défaut : noire en thème clair, blanche en thème sombre (l'ancien tableau
 // enregistrait du noir pur, invisible sur fond sombre)
 const INK = "ink";
 const PRESET_COLORS = [INK, "#ef4444", "#3b82f6", "#22c55e", "#a855f7"];
+
+// --- Géométrie des éléments (en coordonnées du tableau, 1200 × 800)
+let measureCtx = null;
+const measure = () => (measureCtx ||= document.createElement("canvas").getContext("2d"));
+const fontOf = (size) => `600 ${size}px Inter, sans-serif`;
+const textWidth = (text, size) => {
+  const ctx = measure();
+  ctx.font = fontOf(size);
+  return Math.max(...String(text || "").split("\n").map((line) => ctx.measureText(line).width), 0);
+};
+function boxOf(s) {
+  if (s.tool === "text") {
+    const size = s.fontSize || 24;
+    const lines = String(s.text || "").split("\n").length;
+    return { x: s.x, y: s.y, w: Math.max(textWidth(s.text, size), size / 2), h: lines * size * LINE_HEIGHT };
+  }
+  const pts = s.points || [];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < pts.length; i += 2) {
+    x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]);
+    y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
+  }
+  const r = (s.width || 6) / 2;
+  return { x: x0 - r, y: y0 - r, w: x1 - x0 + 2 * r, h: y1 - y0 + 2 * r };
+}
+const distToSegment = (px, py, ax, ay, bx, by) => {
+  const dx = bx - ax, dy = by - ay;
+  const len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len)) : 0;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+};
+function hits(s, x, y) {
+  const b = boxOf(s);
+  const margin = s.tool === "text" ? 8 : Math.max((s.width || 6) / 2, 3) + 8;
+  if (x < b.x - margin || x > b.x + b.w + margin || y < b.y - margin || y > b.y + b.h + margin) return false;
+  if (s.tool === "text") return true;
+  const pts = s.points || [];
+  if (pts.length === 2) return Math.hypot(x - pts[0], y - pts[1]) <= margin;
+  for (let i = 2; i < pts.length; i += 2) {
+    if (distToSegment(x, y, pts[i - 2], pts[i - 1], pts[i], pts[i + 1]) <= margin) return true;
+  }
+  return false;
+}
+// Un texte reste dans le tableau ; un trait peut déborder (il est simplement coupé à l'affichage)
+const clampText = (s, dx, dy) => ({
+  dx: Math.max(0, Math.min(CANVAS_WIDTH - 20, Math.round(s.x + dx))) - s.x,
+  dy: Math.max(0, Math.min(CANVAS_HEIGHT - 20, Math.round(s.y + dy))) - s.y,
+});
+const translated = (s, dx, dy) => (s.tool === "text"
+  ? { ...s, x: s.x + dx, y: s.y + dy }
+  : { ...s, points: (s.points || []).map((v, i) => Math.round(v + (i % 2 ? dy : dx))) });
 
 export default function Whiteboard() {
   const location = useLocation();
@@ -63,28 +124,35 @@ export default function Whiteboard() {
   const closeTo = isGroupBoard ? `/Groups?id=${groupId}` : partnerUid ? `/Messages?chat=${encodeURIComponent(partnerUid)}` : "/Messages";
 
   const canvasRef = useRef(null);
+  const areaRef = useRef(null);
+  const [fitWidth, setFitWidth] = useState(null);           // largeur affichée du tableau (px écran)
   const [tool, setTool] = useState("pen");
   const [color, setColor] = useState(INK);
   const [lineWidth, setLineWidth] = useState(BRUSH_SIZES[1]);
   const [isCustomColorOpen, setIsCustomColorOpen] = useState(false);
-  const [textInput, setTextInput] = useState({ visible: false, x: 0, y: 0, text: "" });
+  // Saisie de texte : nouveau texte (editId null) ou modification d'un texte existant
+  const [textInput, setTextInput] = useState({ visible: false, x: 0, y: 0, text: "", editId: null });
   const textInputRef = useRef(null);
   const isFinalizingRef = useRef(false);
+  const skipBlurRef = useRef(false);
+  const [selectedId, setSelectedId] = useState(null);
 
   const [strokes, setStrokes] = useState([]);
-  // Traits défaits (les miens), pour « Refaire » : gardés sur cet appareil le temps de la séance
+  // Mes actions de la séance (sur cet appareil), pour Défaire / Refaire :
+  // { page, kind: "add" | "update" | "delete", id, data?, before?, after? }
+  const [history, setHistory] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
-  useEffect(() => { setRedoStack([]); }, [boardId]);
+  useEffect(() => { setHistory([]); setRedoStack([]); setSelectedId(null); }, [boardId]);
   const [page, setPage] = useState(0);
   const [pageCount, setPageCount] = useState(1);
   const [backgrounds, setBackgrounds] = useState({});      // { numéro de page: URL de l'image }
-  const [importing, setImporting] = useState(null);        // { done, total } pendant un import PDF
+  const [importing, setImporting] = useState(null);        // { done, total } pendant un import
   const pdfInputRef = useRef(null);
   const [legacyImage, setLegacyImage] = useState(null);   // ancien format (image entière)
   const drawingRef = useRef(null);                         // trait en cours : { tool, color, width, points }
-  const pointerRef = useRef(null);                         // doigt / stylet / souris qui dessine
-  const moveRef = useRef(null);                            // texte en cours de déplacement
-  const [moving, setMoving] = useState(null);              // { id, x, y } : position affichée pendant le glisser
+  const pointerRef = useRef(null);                         // doigt / stylet / souris en cours
+  const gestureRef = useRef(null);                         // ce que fait le pointeur appuyé
+  const [moving, setMoving] = useState(null);              // { id, dx, dy } : élément en cours de déplacement
   const previewRef = useRef(null);                         // cercle qui montre la taille du stylo / de la gomme
 
   const [isDarkMode, setIsDarkMode] = useState(() => document.documentElement.classList.contains("dark"));
@@ -109,7 +177,21 @@ export default function Whiteboard() {
     if (isGroupBoard ? group === null : !isValidBoard) navigate(isGroupBoard ? "/Groups" : "/Messages", { replace: true });
   }, [user, isGroupBoard, group, isValidBoard, navigate]);
 
-  // --- Lecture : document du tableau (création au premier passage) + traits en temps réel
+  // Le tableau tient entièrement dans l'espace disponible (avant, sur un écran peu haut, le haut
+  // était coupé et inaccessible, et la barre d'outils cachait le bas)
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!area) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setFitWidth(Math.max(200, Math.floor(Math.min(CANVAS_WIDTH, width, height * (CANVAS_WIDTH / CANVAS_HEIGHT)))));
+    });
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [isValidBoard]);
+  const scale = (fitWidth || CANVAS_WIDTH) / CANVAS_WIDTH;
+
+  // --- Lecture : document du tableau (création au premier passage) + éléments en temps réel
   useEffect(() => {
     if (!isValidBoard) return;
     const boardRef = doc(db, "whiteboards", boardId);
@@ -150,11 +232,12 @@ export default function Whiteboard() {
   // --- Dessin
   const drawStroke = useCallback((ctx, s) => {
     if (s.tool === "text") {
+      const size = s.fontSize || 24;
       ctx.globalCompositeOperation = "source-over";
       ctx.fillStyle = resolveColor(s.color);
-      ctx.font = `600 ${s.fontSize || 24}px Inter, sans-serif`;
+      ctx.font = fontOf(size);
       ctx.textBaseline = "top";
-      ctx.fillText(s.text || "", s.x, s.y);
+      String(s.text || "").split("\n").forEach((line, i) => ctx.fillText(line, s.x, s.y + i * size * LINE_HEIGHT));
       return;
     }
     const pts = s.points || [];
@@ -180,6 +263,7 @@ export default function Whiteboard() {
   }, [resolveColor]);
 
   const pageStrokes = useMemo(() => strokes.filter((s) => (s.page || 0) === page), [strokes, page]);
+  const editingId = textInput.visible ? textInput.editId : null;
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -188,192 +272,347 @@ export default function Whiteboard() {
     ctx.globalCompositeOperation = "source-over";
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (legacyImage && page === 0) ctx.drawImage(legacyImage, 0, 0);
-    pageStrokes.forEach((s) => drawStroke(ctx, moving && s.id === moving.id ? { ...s, x: moving.x, y: moving.y } : s));
+    pageStrokes.forEach((s) => {
+      if (s.id === editingId) return; // le texte en cours de modification est affiché dans la zone de saisie
+      drawStroke(ctx, moving && s.id === moving.id ? translated(s, moving.dx, moving.dy) : s);
+    });
     // Le trait en cours est redessiné par-dessus : un trait du binôme reçu pendant qu'on dessine
     // ne l'efface plus
     if (drawingRef.current) drawStroke(ctx, drawingRef.current);
-  }, [pageStrokes, legacyImage, page, drawStroke, moving]);
+  }, [pageStrokes, legacyImage, page, drawStroke, moving, editingId]);
 
   useEffect(() => { redraw(); }, [redraw]);
 
   const getPoint = (e) => {
     const canvas = canvasRef.current;
-    const p = e.touches?.[0] || e.changedTouches?.[0] || e;
     const rect = canvas.getBoundingClientRect();
     return {
-      x: Math.round((p.clientX - rect.left) * (canvas.width / rect.width)),
-      y: Math.round((p.clientY - rect.top) * (canvas.height / rect.height)),
+      x: Math.round((e.clientX - rect.left) * (canvas.width / rect.width)),
+      y: Math.round((e.clientY - rect.top) * (canvas.height / rect.height)),
     };
   };
 
-  const commitStroke = async (stroke) => {
-    // Un nouveau trait : on ne peut plus « refaire » ce qui avait été défait (comme partout)
-    setRedoStack((stack) => (stack.length ? stack.filter((r) => r.page !== page) : stack));
+  // --- Écritures + historique (Défaire / Refaire)
+  const strokeDoc = useCallback((id) => doc(db, "whiteboards", boardId, "strokes", id), [boardId]);
+  const saveError = useCallback((error) => {
+    console.error("Erreur de synchronisation du tableau:", error);
+    toast.error(t('whiteboard.saveError'));
+  }, [t]);
+  // Une nouvelle action : on ne peut plus « refaire » ce qui avait été défait sur cette page (comme partout)
+  const record = useCallback((entry) => {
+    setHistory((h) => [...h.slice(-199), entry]);
+    setRedoStack((stack) => (stack.length ? stack.filter((r) => r.page !== entry.page) : stack));
+  }, []);
+
+  const createStroke = (stroke) => {
+    const ref = doc(collection(db, "whiteboards", boardId, "strokes"));
+    record({ page, kind: "add", id: ref.id });
+    setDoc(ref, { ...stroke, page, uid: user.uid, createdAt: serverTimestamp() }).catch(saveError);
+  };
+  const updateStroke = (s, after) => {
+    const before = {};
+    Object.keys(after).forEach((k) => { before[k] = s[k] ?? FIELD_DEFAULTS[k]; });
+    record({ page: s.page || 0, kind: "update", id: s.id, before, after });
+    updateDoc(strokeDoc(s.id), after).catch(saveError);
+  };
+  const removeStroke = (s) => {
+    const { id, ...data } = s;
+    record({ page: s.page || 0, kind: "delete", id, data });
+    deleteDoc(strokeDoc(id)).catch(saveError);
+  };
+  // Remettre un élément supprimé : même identifiant et même date, il reprend sa place exacte
+  // (au-dessus ou en dessous des autres) ; les règles demandent qu'il soit à mon nom
+  const restore = (id, data) => setDoc(strokeDoc(id), { ...data, uid: user.uid, createdAt: data.createdAt || serverTimestamp() });
+
+  const myLastStroke = useMemo(() => [...pageStrokes].reverse().find((s) => s.uid === user?.uid), [pageStrokes, user?.uid]);
+  const canUndo = history.some((h) => h.page === page) || Boolean(myLastStroke);
+  const canRedo = redoStack.some((r) => r.page === page);
+
+  const undo = async () => {
+    const index = history.map((h) => h.page).lastIndexOf(page);
+    let entry = index >= 0 ? history[index] : null;
+    if (index >= 0) setHistory((h) => h.filter((_, i) => i !== index));
+    if (!entry) {
+      // Rien dans l'historique de la séance : on retire mon dernier trait de la page (comme avant)
+      if (!myLastStroke) return;
+      entry = { page, kind: "add", id: myLastStroke.id };
+    }
+    setSelectedId(null);
     try {
-      await addDoc(collection(db, "whiteboards", boardId, "strokes"), {
-        ...stroke, page, uid: user.uid, createdAt: serverTimestamp(),
-      });
+      if (entry.kind === "add") {
+        const current = strokes.find((s) => s.id === entry.id);
+        if (!current) return;
+        const { id, ...data } = current;
+        await deleteDoc(strokeDoc(id));
+        setRedoStack((stack) => [...stack, { ...entry, data }]);
+      } else if (entry.kind === "update") {
+        await updateDoc(strokeDoc(entry.id), entry.before);
+        setRedoStack((stack) => [...stack, entry]);
+      } else {
+        await restore(entry.id, entry.data);
+        setRedoStack((stack) => [...stack, entry]);
+      }
     } catch (error) {
-      console.error("Erreur de synchronisation du tableau:", error);
-      toast.error(t('whiteboard.saveError'));
+      saveError(error);
     }
   };
 
-  // Texte de la page sous le point (le plus récent d'abord, c'est celui qui est dessiné au-dessus)
-  const textAt = (x, y) => {
-    const ctx = canvasRef.current?.getContext("2d");
-    if (!ctx) return null;
+  const redo = async () => {
+    const index = redoStack.map((r) => r.page).lastIndexOf(page);
+    if (index < 0) return;
+    const entry = redoStack[index];
+    setRedoStack((stack) => stack.filter((_, i) => i !== index));
+    setSelectedId(null);
+    try {
+      if (entry.kind === "add") await restore(entry.id, entry.data);
+      else if (entry.kind === "update") await updateDoc(strokeDoc(entry.id), entry.after);
+      else await deleteDoc(strokeDoc(entry.id));
+      setHistory((h) => [...h, entry]);
+    } catch (error) {
+      saveError(error);
+    }
+  };
+
+  // --- Texte
+  const openTextEditor = (next) => {
+    // flushSync + focus dans le même geste : sur téléphone, le clavier ne s'ouvre que si le champ
+    // reçoit le focus pendant le toucher (et rien de ce qui est tapé n'est perdu)
+    skipBlurRef.current = false;
+    flushSync(() => setTextInput({ visible: true, ...next }));
+    const el = textInputRef.current;
+    if (el) {
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  };
+  const editText = (s) => {
+    setSelectedId(null);
+    setColor(s.color || INK);
+    const sizeKey = Object.keys(FONT_SIZES).find((k) => FONT_SIZES[k] === (s.fontSize || 24));
+    if (sizeKey) setLineWidth(Number(sizeKey));
+    openTextEditor({ x: s.x, y: s.y, text: s.text || "", editId: s.id });
+  };
+  const closeTextInput = () => {
+    skipBlurRef.current = true;
+    setTextInput({ visible: false, x: 0, y: 0, text: "", editId: null });
+  };
+
+  const finalizeText = () => {
+    if (!textInput.visible || isFinalizingRef.current) return;
+    isFinalizingRef.current = true;
+    try {
+      const text = textInput.text.replace(/\s+$/, "").replace(/^\n+/, "").slice(0, MAX_TEXT);
+      const fontSize = FONT_SIZES[lineWidth] || 24;
+      if (textInput.editId) {
+        const original = strokes.find((s) => s.id === textInput.editId);
+        if (original) {
+          if (!text.trim()) removeStroke(original);   // texte vidé : il est supprimé
+          else {
+            const after = {};
+            if (text !== original.text) after.text = text;
+            if (color !== (original.color || INK)) after.color = color;
+            if (fontSize !== (original.fontSize || 24)) after.fontSize = fontSize;
+            if (Object.keys(after).length) updateStroke(original, after);
+          }
+        }
+      } else if (text.trim()) {
+        createStroke({ tool: "text", color, text, x: textInput.x, y: textInput.y, fontSize });
+      }
+    } finally {
+      closeTextInput();
+      isFinalizingRef.current = false;
+    }
+  };
+
+  // --- Pointeur (souris, doigt, stylet) : capturé sur le tableau, un trait continue même si on
+  // déborde un instant du cadre
+  const showPreview = (e) => {
+    const el = previewRef.current;
+    const canvas = canvasRef.current;
+    if (!el || !canvas) return;
+    if ((tool !== "pen" && tool !== "eraser") || e.pointerType === "touch") { el.style.display = "none"; return; }
+    const rect = canvas.getBoundingClientRect();
+    const d = Math.max(6, (tool === "eraser" ? lineWidth * 4 : lineWidth) * (rect.width / CANVAS_WIDTH));
+    el.style.display = "block";
+    el.style.width = `${d}px`;
+    el.style.height = `${d}px`;
+    el.style.transform = `translate(${e.clientX - rect.left - d / 2}px, ${e.clientY - rect.top - d / 2}px)`;
+  };
+  const hidePreview = () => { if (previewRef.current) previewRef.current.style.display = "none"; };
+  useEffect(hidePreview, [tool]);
+
+  // Élément sous le point (le plus récent d'abord : c'est celui qui est dessiné au-dessus).
+  // Les coups de gomme ne se sélectionnent pas.
+  const itemAt = (x, y, textsOnly) => {
     for (let i = pageStrokes.length - 1; i >= 0; i--) {
       const s = pageStrokes[i];
-      if (s.tool !== "text" || !s.text) continue;
-      const size = s.fontSize || 24;
-      ctx.font = `600 ${size}px Inter, sans-serif`;
-      const w = ctx.measureText(s.text).width;
-      if (x >= s.x - 8 && x <= s.x + w + 8 && y >= s.y - 8 && y <= s.y + size * 1.25 + 8) return s;
+      if (s.tool === "eraser" || (textsOnly && s.tool !== "text")) continue;
+      if (hits(s, x, y)) return s;
     }
     return null;
   };
 
-  const startDrawing = (e) => {
-    if (tool === "text") {
-      if (textInput.visible) { finalizeText(); return; }
-      const { x, y } = getPoint(e);
-      // Sur un texte existant : on le déplace (glisser), sinon on en écrit un nouveau
-      const hit = textAt(x, y);
+  const endGesture = () => {
+    const g = gestureRef.current;
+    gestureRef.current = null;
+    if (!g) return;
+    if (g.kind === "draw") {
+      const current = drawingRef.current;
+      drawingRef.current = null;
+      if (current) createStroke({ ...current, points: [...current.points] });
+    } else if (g.kind === "drag") {
+      const s = strokes.find((x) => x.id === g.id);
+      if (g.moved && s) {
+        const { dx, dy } = s.tool === "text" ? clampText(s, g.dx, g.dy) : { dx: g.dx, dy: g.dy };
+        if (dx || dy) {
+          const moved = translated(s, dx, dy);
+          updateStroke(s, s.tool === "text" ? { x: moved.x, y: moved.y } : { points: moved.points });
+        }
+      } else if (s && s.tool === "text" && (tool === "text" || g.wasSelected)) {
+        // Clic sur un texte (outil Texte, ou texte déjà sélectionné) : on le modifie
+        editText(s);
+      }
+      setMoving(null);
+    } else if (g.kind === "newText") {
+      openTextEditor({ x: g.x, y: g.y, text: "", editId: null });
+    }
+  };
+
+  const onPointerDown = (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    // Un deuxième doigt (paume) n'interrompt pas le geste en cours. Même pointeur : son
+    // relâchement a été perdu, on termine proprement le geste précédent.
+    if (pointerRef.current != null && pointerRef.current !== e.pointerId) return;
+    if (pointerRef.current === e.pointerId) endGesture();
+    pointerRef.current = e.pointerId;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    setIsCustomColorOpen(false);
+    const { x, y } = getPoint(e);
+
+    // Un clic à côté d'une saisie en cours la valide, sans rien commencer d'autre
+    if (textInput.visible) { finalizeText(); return; }
+
+    if (tool === "select" || tool === "text") {
+      const hit = itemAt(x, y, tool === "text");
       if (hit) {
-        moveRef.current = { id: hit.id, offX: x - hit.x, offY: y - hit.y, x: hit.x, y: hit.y, moved: false };
-        setMoving({ id: hit.id, x: hit.x, y: hit.y });
+        gestureRef.current = { kind: "drag", id: hit.id, sx: x, sy: y, dx: 0, dy: 0, moved: false, wasSelected: selectedId === hit.id };
+        setSelectedId(hit.id);
         return;
       }
-      setTextInput({ visible: true, x, y, text: "" });
-      setTimeout(() => textInputRef.current?.focus(), 50);
+      setSelectedId(null);
+      if (tool === "text") gestureRef.current = { kind: "newText", x, y };
       return;
     }
-    const { x, y } = getPoint(e);
+    setSelectedId(null);
     drawingRef.current = { tool, color, width: lineWidth, points: [x, y] };
+    gestureRef.current = { kind: "draw" };
     redraw();
   };
 
-  const draw = (e) => {
-    const mv = moveRef.current;
-    if (mv) {
+  const onPointerMove = (e) => {
+    showPreview(e);
+    const canvas = canvasRef.current;
+    if (pointerRef.current == null && (tool === "select" || tool === "text")) {
+      // Curseur « déplacer » au survol d'un élément déplaçable
       const { x, y } = getPoint(e);
-      mv.x = Math.max(0, Math.min(CANVAS_WIDTH - 20, Math.round(x - mv.offX)));
-      mv.y = Math.max(0, Math.min(CANVAS_HEIGHT - 20, Math.round(y - mv.offY)));
-      mv.moved = true;
-      setMoving({ id: mv.id, x: mv.x, y: mv.y });
+      canvas.style.cursor = itemAt(x, y, tool === "text") ? "move" : "";
+    }
+    if (e.pointerId !== pointerRef.current) return;
+    const g = gestureRef.current;
+    if (!g) return;
+    const { x, y } = getPoint(e);
+    if (g.kind === "drag") {
+      g.dx = x - g.sx;
+      g.dy = y - g.sy;
+      if (!g.moved && Math.hypot(g.dx, g.dy) < DRAG_THRESHOLD) return;
+      g.moved = true;
+      setMoving({ id: g.id, dx: g.dx, dy: g.dy });
       return;
     }
+    if (g.kind !== "draw") return;
     const current = drawingRef.current;
     if (!current) return;
-    const { x, y } = getPoint(e);
     const pts = current.points;
     const lx = pts[pts.length - 2], ly = pts[pts.length - 1];
     if (Math.hypot(x - lx, y - ly) < MIN_DISTANCE) return;
     pts.push(x, y);
     // Dessin incrémental (le dernier segment) pour rester fluide
-    const ctx = canvasRef.current.getContext("2d");
-    drawStroke(ctx, { ...current, points: [lx, ly, x, y] });
+    drawStroke(canvas.getContext("2d"), { ...current, points: [lx, ly, x, y] });
     // Trait très long : on l'enregistre et on en commence un nouveau (taille max d'un document)
     if (pts.length >= MAX_POINTS) {
-      commitStroke({ ...current, points: [...pts] });
+      createStroke({ ...current, points: [...pts] });
       drawingRef.current = { ...current, points: [x, y] };
     }
   };
 
-  const stopDrawing = () => {
-    const mv = moveRef.current;
-    if (mv) {
-      moveRef.current = null;
-      if (!mv.moved) { setMoving(null); return; }
-      updateDoc(doc(db, "whiteboards", boardId, "strokes", mv.id), { x: mv.x, y: mv.y })
-        .catch((error) => { console.error(error); toast.error(t('whiteboard.saveError')); })
-        .finally(() => setMoving((m) => (m?.id === mv.id ? null : m)));
-      return;
-    }
-    const current = drawingRef.current;
-    if (!current) return;
-    drawingRef.current = null;
-    commitStroke({ ...current, points: [...current.points] });
+  const onPointerEnd = (e) => {
+    if (e.pointerId !== pointerRef.current) return;
+    pointerRef.current = null;
+    endGesture();
   };
 
-  const finalizeText = async () => {
-    if (!textInput.visible || isFinalizingRef.current) return;
-    isFinalizingRef.current = true;
-    try {
-      const text = textInput.text.trim();
-      if (text) {
-        await commitStroke({ tool: "text", color, text: text.slice(0, 300), x: textInput.x, y: textInput.y, fontSize: FONT_SIZES[lineWidth] || 24 });
-      }
-    } finally {
-      setTextInput({ visible: false, x: 0, y: 0, text: "" });
-      isFinalizingRef.current = false;
-    }
+  // Double-clic sur un texte (souris) : le modifier, quel que soit l'outil de sélection
+  const onDoubleClick = (e) => {
+    if (tool !== "select" && tool !== "text") return;
+    const { x, y } = getPoint(e);
+    const hit = itemAt(x, y, true);
+    if (hit && !textInput.visible) editText(hit);
   };
 
-  // Défaire : supprime MON dernier trait (celui du binôme n'est pas concerné)
-  const canUndo = pageStrokes.some((s) => s.uid === user?.uid);
-  const undoLastStroke = useCallback(async () => {
-    const last = [...pageStrokes].reverse().find((s) => s.uid === user?.uid);
-    if (!last) return;
-    const { id, ...data } = last;
-    try {
-      await deleteDoc(doc(db, "whiteboards", boardId, "strokes", id));
-      // Gardé en mémoire (sur cet appareil) pour « Refaire »
-      setRedoStack((stack) => [...stack, { id, page: data.page || 0, data }]);
-    } catch (error) {
-      console.error(error);
-      toast.error(t('whiteboard.saveError'));
-    }
-  }, [pageStrokes, user?.uid, boardId, t]);
+  // --- Élément sélectionné : couleur, taille, suppression
+  const selected = selectedId ? pageStrokes.find((s) => s.id === selectedId) : null;
+  useEffect(() => { if (selectedId && !selected) setSelectedId(null); }, [selectedId, selected]);
 
-  // Refaire : remet le dernier trait défait de cette page, avec son identifiant et sa date d'origine
-  // (il reprend donc exactement sa place, au-dessus ou en dessous des traits du binôme)
-  const canRedo = redoStack.some((r) => r.page === page);
-  const redoLastStroke = useCallback(async () => {
-    const index = redoStack.map((r) => r.page).lastIndexOf(page);
-    if (index < 0) return;
-    const entry = redoStack[index];
-    setRedoStack((stack) => stack.filter((_, i) => i !== index));
-    try {
-      await setDoc(doc(db, "whiteboards", boardId, "strokes", entry.id), { ...entry.data, uid: user.uid, createdAt: entry.data.createdAt || serverTimestamp() });
-    } catch (error) {
-      console.error(error);
-      setRedoStack((stack) => [...stack, entry]);
-      toast.error(t('whiteboard.saveError'));
-    }
-  }, [redoStack, page, boardId, user?.uid, t]);
+  const pickColor = (c) => {
+    setColor(c);
+    if (tool === "eraser") setTool("pen");
+    if (selected && !textInput.visible && c !== (selected.color || INK)) updateStroke(selected, { color: c });
+  };
+  const pickSize = (size) => {
+    setLineWidth(size);
+    if (!selected || textInput.visible) return;
+    if (selected.tool === "text" && FONT_SIZES[size] !== (selected.fontSize || 24)) updateStroke(selected, { fontSize: FONT_SIZES[size] });
+    else if (selected.tool !== "text" && size !== selected.width) updateStroke(selected, { width: size });
+  };
+  const deleteSelected = () => {
+    if (!selected) return;
+    removeStroke(selected);
+    setSelectedId(null);
+  };
 
   useEffect(() => {
     const handleKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "Escape") { setSelectedId(null); return; }
+      if ((e.key === "Delete" || e.key === "Backspace") && selected) { e.preventDefault(); deleteSelected(); return; }
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
       const isRedo = key === "y" || (key === "z" && e.shiftKey);
       if (key !== "z" && !isRedo) return;
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
       e.preventDefault();
-      if (isRedo) redoLastStroke();
-      else undoLastStroke();
+      if (isRedo) redo();
+      else undo();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [undoLastStroke, redoLastStroke]);
+  });
 
   const clearBoard = async () => {
     if (!window.confirm(t(pageCount > 1 ? 'whiteboard.clearPageConfirm' : 'whiteboard.clearConfirm'))) return;
     try {
       for (let i = 0; i < pageStrokes.length; i += 450) {
         const batch = writeBatch(db);
-        pageStrokes.slice(i, i + 450).forEach((s) => batch.delete(doc(db, "whiteboards", boardId, "strokes", s.id)));
+        pageStrokes.slice(i, i + 450).forEach((s) => batch.delete(strokeDoc(s.id)));
         await batch.commit();
       }
-      // Page effacée : rien à refaire dessus
+      // Page effacée : plus rien à défaire ni à refaire dessus
+      setHistory((h) => h.filter((r) => r.page !== page));
       setRedoStack((stack) => stack.filter((r) => r.page !== page));
+      setSelectedId(null);
       if (legacyImage && page === 0) await setDoc(doc(db, "whiteboards", boardId), { image: null }, { merge: true });
     } catch (error) {
-      console.error("Erreur lors de l'effacement du tableau:", error);
-      toast.error(t('whiteboard.saveError'));
+      saveError(error);
     }
   };
 
@@ -409,70 +648,27 @@ export default function Whiteboard() {
     link.click();
   };
 
-  // --- Pointeur (souris, doigt, stylet) : capturé sur le tableau, le trait continue même si on
-  // déborde un instant du cadre (avant, sortir du tableau coupait le trait et il fallait rappuyer)
-  const showPreview = (e) => {
-    const el = previewRef.current;
-    const canvas = canvasRef.current;
-    if (!el || !canvas) return;
-    if (tool === "text" || e.pointerType === "touch") { el.style.display = "none"; return; }
-    const rect = canvas.getBoundingClientRect();
-    const d = Math.max(6, (tool === "eraser" ? lineWidth * 4 : lineWidth) * (rect.width / CANVAS_WIDTH));
-    el.style.display = "block";
-    el.style.width = `${d}px`;
-    el.style.height = `${d}px`;
-    el.style.transform = `translate(${e.clientX - rect.left - d / 2}px, ${e.clientY - rect.top - d / 2}px)`;
-  };
-  const hidePreview = () => { if (previewRef.current) previewRef.current.style.display = "none"; };
-  useEffect(hidePreview, [tool]);
-
-  const onPointerDown = (e) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    // Un deuxième doigt (paume) n'interrompt pas le trait en cours. Même pointeur : son relâchement
-    // a été perdu (ex. la zone de texte apparue sous le curseur), on repart proprement.
-    if (pointerRef.current != null && pointerRef.current !== e.pointerId) return;
-    if (pointerRef.current === e.pointerId) stopDrawing();
-    pointerRef.current = e.pointerId;
-    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
-    startDrawing(e);
-  };
-  const onPointerMove = (e) => {
-    showPreview(e);
-    if (pointerRef.current == null && tool === "text") {
-      // Curseur « déplacer » au survol d'un texte
-      const { x, y } = getPoint(e);
-      e.currentTarget.style.cursor = textAt(x, y) ? "move" : "";
-    }
-    if (e.pointerId !== pointerRef.current) return;
-    draw(e);
-  };
-  const onPointerEnd = (e) => {
-    if (e.pointerId !== pointerRef.current) return;
-    pointerRef.current = null;
-    stopDrawing();
-  };
-
   // --- Pages
-  const goToPage = (n) => {
-    if (n < 0 || n >= pageCount) return;
+  const showPage = (n) => {
     drawingRef.current = null;
-    moveRef.current = null;
+    gestureRef.current = null;
     setMoving(null);
-    setTextInput({ visible: false, x: 0, y: 0, text: "" });
+    setSelectedId(null);
+    closeTextInput();
     setPage(n);
   };
+  const goToPage = (n) => { if (n >= 0 && n < pageCount) showPage(n); };
   const addPage = async () => {
     if (pageCount >= MAX_PAGES) return;
     try {
       await updateDoc(doc(db, "whiteboards", boardId), { pageCount: pageCount + 1 });
-      setPage(pageCount);
+      showPage(pageCount);
     } catch (error) {
-      console.error(error);
-      toast.error(t('whiteboard.saveError'));
+      saveError(error);
     }
   };
-  // Supprimer la page affichée : ses traits sont effacés, les pages suivantes remontent d'un cran
-  // (traits renumérotés, fonds décalés). Il reste toujours au moins une page.
+  // Supprimer la page affichée : ses éléments sont effacés, les pages suivantes remontent d'un cran
+  // (éléments renumérotés, fonds décalés). Il reste toujours au moins une page.
   const deletePage = async () => {
     if (pageCount <= 1) return;
     const p = page;
@@ -481,9 +677,8 @@ export default function Whiteboard() {
       const ops = [];
       strokes.forEach((s) => {
         const sp = s.page || 0;
-        const ref = doc(db, "whiteboards", boardId, "strokes", s.id);
-        if (sp === p) ops.push((b) => b.delete(ref));
-        else if (sp > p) ops.push((b) => b.update(ref, { page: sp - 1 }));
+        if (sp === p) ops.push((b) => b.delete(strokeDoc(s.id)));
+        else if (sp > p) ops.push((b) => b.update(strokeDoc(s.id), { page: sp - 1 }));
       });
       for (let i = 0; i < ops.length; i += 450) {
         const batch = writeBatch(db);
@@ -499,16 +694,13 @@ export default function Whiteboard() {
       const update = { pageCount: pageCount - 1, backgrounds: nextBackgrounds };
       if (p === 0 && legacyImage) update.image = null;
       await updateDoc(doc(db, "whiteboards", boardId), update);
-      setRedoStack((stack) => stack
-        .filter((r) => r.page !== p)
-        .map((r) => (r.page > p ? { ...r, page: r.page - 1, data: { ...r.data, page: r.page - 1 } } : r)));
-      drawingRef.current = null;
-      setTextInput({ visible: false, x: 0, y: 0, text: "" });
-      setPage(Math.min(p, pageCount - 2));
+      // Les numéros de page ont changé : l'historique de la séance ne correspond plus
+      setHistory([]);
+      setRedoStack([]);
+      showPage(Math.min(p, pageCount - 2));
       toast.success(t('whiteboard.pageDeleted', { page: p + 1 }));
     } catch (error) {
-      console.error(error);
-      toast.error(t('whiteboard.saveError'));
+      saveError(error);
     }
   };
 
@@ -619,7 +811,7 @@ export default function Whiteboard() {
         pageCount: Math.max(pageCount, start + done),
         backgrounds: urls,
       }, { merge: true });
-      setPage(start);
+      showPage(start);
       toast.success(t(truncated ? 'whiteboard.pdf.truncated' : 'whiteboard.pdf.done', { count: done }));
     } catch (error) {
       console.error("Import :", error);
@@ -639,16 +831,36 @@ export default function Whiteboard() {
 
   if (!isValidBoard) return null;
 
+  // Cadre de l'élément sélectionné (en % du tableau, pour suivre le redimensionnement)
+  const shownSelected = selected && selected.id !== editingId
+    ? (moving && moving.id === selected.id ? translated(selected, moving.dx, moving.dy) : selected) : null;
+  const selBox = shownSelected ? boxOf(shownSelected) : null;
+  const pct = (v, total) => `${(v / total) * 100}%`;
+  const fontSize = FONT_SIZES[lineWidth] || 24;
+  const inputWidth = Math.max(textWidth(textInput.text || t('whiteboard.textPlaceholder'), fontSize), fontSize * 4) + fontSize;
+  const inputLines = Math.max(1, textInput.text.split("\n").length);
+  // Taille affichée dans la barre : celle de l'élément sélectionné s'il y en a un
+  const activeSize = selected && !textInput.visible
+    ? (selected.tool === "text" ? Number(Object.keys(FONT_SIZES).find((k) => FONT_SIZES[k] === (selected.fontSize || 24))) : selected.width)
+    : lineWidth;
+  const activeColor = selected && !textInput.visible ? (selected.color || INK) : color;
+  const sizeLabel = tool === "eraser" ? 'whiteboard.sizeEraser'
+    : (tool === "text" || selected?.tool === "text") ? 'whiteboard.sizeText' : 'whiteboard.size';
+  // Les boutons de la barre ne retirent pas le focus de la saisie : changer la couleur ou la taille
+  // pendant qu'on écrit s'applique au texte en cours au lieu de le valider avec l'ancienne
+  const keepFocus = (e) => e.preventDefault();
+
   // Portail vers <body> : rendu dans le <main> de Layout (qui crée son propre contexte
   // d'empilement), le tableau passait sous l'en-tête mobile malgré son z-index.
   return createPortal(
-    <div className="fixed inset-0 bg-slate-50 dark:bg-ink-950 z-[9999] flex flex-col transition-colors duration-300"
+    <div className="fixed inset-0 bg-slate-50 dark:bg-ink-950 z-[9999] flex flex-col transition-colors duration-300 overscroll-none"
          style={{ backgroundImage: "radial-gradient(currentColor 1px, transparent 1px)", backgroundSize: "24px 24px" }}>
 
-      {/* EN-TÊTE */}
-      <div className="bg-white/80 dark:bg-ink-900/90 backdrop-blur-md border-b border-gray-200 dark:border-ink-700 px-3 sm:px-6 py-3 flex items-center justify-between shadow-sm">
+      {/* EN-TÊTE (sur téléphone, les pages passent sur une deuxième ligne) */}
+      <div className="bg-white/80 dark:bg-ink-900/90 backdrop-blur-md border-b border-gray-200 dark:border-ink-700 px-3 sm:px-6 py-2 sm:py-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shadow-sm select-none"
+           style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top, 0px))" }}>
         <div className="flex items-center gap-4">
-          <Button variant="ghost" onClick={() => navigate(closeTo)} aria-label={t('whiteboard.closeBoard')} className="hover:bg-gray-100 dark:hover:bg-ink-800 text-gray-700 dark:text-gray-300 rounded-xl">
+          <Button variant="ghost" onClick={() => navigate(closeTo)} aria-label={t('whiteboard.closeBoard')} className="hover:bg-gray-100 dark:hover:bg-ink-800 text-gray-700 dark:text-gray-300 rounded-xl px-2 sm:px-4">
             <X className="w-5 h-5 sm:mr-2" /> <span className="hidden sm:inline">{t('whiteboard.closeBoard')}</span>
           </Button>
           <div className="h-6 w-px bg-gray-300 dark:bg-ink-700 hidden md:block"></div>
@@ -656,7 +868,7 @@ export default function Whiteboard() {
         </div>
 
         {/* Pages */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 order-last w-full justify-center sm:order-none sm:w-auto">
           <Button variant="ghost" size="icon" onClick={() => goToPage(page - 1)} disabled={page === 0} aria-label={t('whiteboard.prevPage')} className="rounded-xl h-9 w-9">
             <ChevronLeft className="w-4 h-4" />
           </Button>
@@ -674,32 +886,33 @@ export default function Whiteboard() {
           </Button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <input ref={pdfInputRef} type="file" multiple accept="application/pdf,image/*,.heic,.heif,.doc,.docx,.ppt,.pptx,.odt,.odp" className="hidden" onChange={(e) => importFiles(e.target.files)} />
           <Button onClick={() => pdfInputRef.current?.click()} disabled={Boolean(importing)} variant="outline" aria-label={t('whiteboard.import.button')} title={t('whiteboard.import.button')}
-            className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl">
+            className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl px-2.5 sm:px-4">
             {importing ? <Loader2 className="w-4 h-4 sm:mr-2 animate-spin" /> : <FileUp className="w-4 h-4 sm:mr-2" />}
             <span className="hidden sm:inline">{importing ? t('whiteboard.pdf.progress', { done: importing.done, total: importing.total || "…" }) : t('whiteboard.import.button')}</span>
           </Button>
-          <Button onClick={undoLastStroke} disabled={!canUndo} variant="outline" aria-label={t('whiteboard.undo')} title={t('whiteboard.undoTitle')}
-            className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl disabled:opacity-40">
-            <Undo2 className="w-4 h-4 sm:mr-2" /> <span className="hidden sm:inline">{t('whiteboard.undo')}</span>
+          <Button onClick={undo} disabled={!canUndo} variant="outline" aria-label={t('whiteboard.undo')} title={t('whiteboard.undoTitle')}
+            className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl disabled:opacity-40 px-2.5 sm:px-4">
+            <Undo2 className="w-4 h-4 lg:mr-2" /> <span className="hidden lg:inline">{t('whiteboard.undo')}</span>
           </Button>
-          <Button onClick={redoLastStroke} disabled={!canRedo} variant="outline" aria-label={t('whiteboard.redo')} title={t('whiteboard.redoTitle')}
-            className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl disabled:opacity-40">
-            <Redo2 className="w-4 h-4 sm:mr-2" /> <span className="hidden sm:inline">{t('whiteboard.redo')}</span>
+          <Button onClick={redo} disabled={!canRedo} variant="outline" aria-label={t('whiteboard.redo')} title={t('whiteboard.redoTitle')}
+            className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl disabled:opacity-40 px-2.5 sm:px-4">
+            <Redo2 className="w-4 h-4 lg:mr-2" /> <span className="hidden lg:inline">{t('whiteboard.redo')}</span>
           </Button>
-          <Button onClick={downloadBoard} variant="outline" aria-label={t('whiteboard.export')}
-            className="border-indigo-200 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 rounded-xl">
-            <Download className="w-4 h-4 sm:mr-2" /> <span className="hidden sm:inline">{t('whiteboard.export')}</span>
+          <Button onClick={downloadBoard} variant="outline" aria-label={t('whiteboard.export')} title={t('whiteboard.export')}
+            className="border-indigo-200 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 rounded-xl px-2.5 sm:px-4">
+            <Download className="w-4 h-4 lg:mr-2" /> <span className="hidden lg:inline">{t('whiteboard.export')}</span>
           </Button>
         </div>
       </div>
 
-      {/* ZONE DE DESSIN */}
-      <div className="flex-1 overflow-auto flex justify-center items-center p-4 md:p-8 relative">
-        <div className={`relative shadow-2xl rounded-xl ring-1 ring-gray-200 dark:ring-ink-700 overflow-hidden ${background ? "bg-white" : "bg-white dark:bg-ink-900"}`}>
-          {/* Fond de la page (PDF importé), sous le dessin : la gomme ne l'efface pas */}
+      {/* ZONE DE DESSIN : le tableau tient en entier entre l'en-tête et la barre d'outils */}
+      <div ref={areaRef} className="flex-1 min-h-0 flex justify-center items-center px-3 pt-3 pb-36 sm:pb-24 md:px-8 md:pt-6 md:pb-28 relative">
+        <div className={`relative shrink-0 shadow-2xl rounded-xl ring-1 ring-gray-200 dark:ring-ink-700 overflow-hidden ${background ? "bg-white" : "bg-white dark:bg-ink-900"}`}
+             style={{ width: fitWidth ? `${fitWidth}px` : "100%", maxWidth: `${CANVAS_WIDTH}px` }}>
+          {/* Fond de la page (PDF ou photo importés), sous le dessin : la gomme ne l'efface pas */}
           {background && <img src={background} alt="" draggable={false} className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none" />}
           <canvas
             ref={canvasRef}
@@ -711,8 +924,9 @@ export default function Whiteboard() {
             onPointerCancel={onPointerEnd}
             onLostPointerCapture={onPointerEnd}
             onPointerLeave={hidePreview}
-            style={{ width: "100%", maxWidth: `${CANVAS_WIDTH}px`, aspectRatio: `${CANVAS_WIDTH} / ${CANVAS_HEIGHT}`, touchAction: "none" }}
-            className={`relative ${tool === "text" ? "cursor-text" : "cursor-none"}`}
+            onDoubleClick={onDoubleClick}
+            style={{ width: "100%", aspectRatio: `${CANVAS_WIDTH} / ${CANVAS_HEIGHT}`, touchAction: "none" }}
+            className={`relative block ${tool === "text" ? "cursor-text" : tool === "select" ? "cursor-default" : "cursor-none"}`}
           />
           {/* Taille réelle du stylo / de la gomme, sous le curseur */}
           <div ref={previewRef} aria-hidden="true"
@@ -723,30 +937,73 @@ export default function Whiteboard() {
               boxShadow: "0 0 0 1px rgba(255,255,255,.85), 0 0 0 2px rgba(0,0,0,.25)",
             }} />
 
+          {/* Élément sélectionné : cadre + actions */}
+          {selBox && (
+            <>
+              <div aria-hidden="true" className="absolute pointer-events-none rounded-md border-2 border-dashed border-indigo-500 z-30"
+                style={{ left: pct(selBox.x - 6, CANVAS_WIDTH), top: pct(selBox.y - 6, CANVAS_HEIGHT), width: pct(selBox.w + 12, CANVAS_WIDTH), height: pct(selBox.h + 12, CANVAS_HEIGHT) }} />
+              {!moving && (
+                <div className="absolute z-40 flex gap-1 rounded-xl bg-white dark:bg-ink-900 shadow-lg ring-1 ring-gray-200 dark:ring-ink-700 p-1 select-none"
+                  style={{
+                    ...(selBox.x + selBox.w / 2 > CANVAS_WIDTH / 2
+                      ? { right: pct(Math.max(0, CANVAS_WIDTH - (selBox.x + selBox.w + 6)), CANVAS_WIDTH) }
+                      : { left: pct(Math.max(0, selBox.x - 6), CANVAS_WIDTH) }),
+                    ...(selBox.y > 70 ? { bottom: pct(CANVAS_HEIGHT - selBox.y + 12, CANVAS_HEIGHT) } : { top: pct(Math.min(selBox.y + selBox.h + 12, CANVAS_HEIGHT - 50), CANVAS_HEIGHT) }),
+                  }}>
+                  {selected.tool === "text" && (
+                    <button type="button" onClick={() => editText(selected)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-ink-800 touch-manipulation">
+                      <PencilLine className="w-3.5 h-3.5" /> {t('whiteboard.selection.edit')}
+                    </button>
+                  )}
+                  <button type="button" onClick={deleteSelected} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 touch-manipulation">
+                    <Trash2 className="w-3.5 h-3.5" /> {t('whiteboard.selection.delete')}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Saisie : même police, même taille et même position que le texte une fois validé.
+              Taille réelle (≥ 16 px, pas de zoom sur iPhone) réduite à l'échelle du tableau. */}
           {textInput.visible && (
-            <input
+            <textarea
               ref={textInputRef}
-              type="text"
               value={textInput.text}
-              maxLength={300}
-              onChange={(e) => setTextInput({ ...textInput, text: e.target.value })}
-              onBlur={finalizeText}
-              onKeyDown={(e) => { if (e.key === "Enter") finalizeText(); }}
+              maxLength={MAX_TEXT}
+              rows={inputLines}
+              wrap="off"
+              spellCheck
+              enterKeyHint="done"
+              onChange={(e) => setTextInput((ti) => ({ ...ti, text: e.target.value }))}
+              onBlur={() => { if (!skipBlurRef.current) finalizeText(); }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); finalizeText(); }
+                else if (e.key === "Escape") { e.preventDefault(); closeTextInput(); }
+              }}
               placeholder={t('whiteboard.textPlaceholder')}
               aria-label={t('whiteboard.tools.text')}
+              className="placeholder:text-gray-400"
               style={{
                 position: "absolute",
-                left: `${(textInput.x / CANVAS_WIDTH) * 100}%`,
-                top: `${(textInput.y / CANVAS_HEIGHT) * 100}%`,
+                left: pct(textInput.x, CANVAS_WIDTH),
+                top: pct(textInput.y, CANVAS_HEIGHT),
+                transform: `scale(${scale})`,
+                transformOrigin: "0 0",
+                width: `${inputWidth}px`,
+                height: `${inputLines * fontSize * LINE_HEIGHT}px`,
+                font: fontOf(fontSize),
+                lineHeight: LINE_HEIGHT,
                 color: resolveColor(color),
-                fontSize: "1.2rem",
-                fontWeight: "600",
                 background: "transparent",
-                border: "1px dashed #6366f1",
-                borderRadius: "4px",
-                outline: "none",
-                minWidth: "150px",
-                padding: "2px 4px",
+                border: "none",
+                outline: `${Math.max(1.5, 2 / scale)}px dashed #6366f1`,
+                outlineOffset: `${Math.max(3, 5 / scale)}px`,
+                borderRadius: 2,
+                padding: 0,
+                margin: 0,
+                resize: "none",
+                overflow: "hidden",
+                whiteSpace: "pre",
                 zIndex: 50,
               }}
             />
@@ -754,7 +1011,8 @@ export default function Whiteboard() {
         </div>
 
         {isCustomColorOpen && (
-          <div className="absolute bottom-24 left-1/2 -translate-x-1/2 bg-white/95 dark:bg-ink-900/95 backdrop-blur-xl p-4 rounded-3xl shadow-2xl border border-gray-100 dark:border-ink-700 z-50 flex flex-col gap-3 animate-in fade-in slide-in-from-bottom-5 duration-300 min-w-[250px]">
+          <div onMouseDown={(e) => { if (e.target.tagName !== "INPUT") keepFocus(e); }}
+            className="absolute bottom-24 left-1/2 -translate-x-1/2 bg-white/95 dark:bg-ink-900/95 backdrop-blur-xl p-4 rounded-3xl shadow-2xl border border-gray-100 dark:border-ink-700 z-50 flex flex-col gap-3 animate-in fade-in slide-in-from-bottom-5 duration-300 min-w-[250px]">
             <div className="flex items-center justify-between gap-2 px-1">
               <span className="text-sm font-semibold text-gray-700 dark:text-gray-200">{t('whiteboard.customColor')}</span>
               <button onClick={() => setIsCustomColorOpen(false)} aria-label={t('whiteboard.closePicker')} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
@@ -762,15 +1020,15 @@ export default function Whiteboard() {
               </button>
             </div>
             <div className="custom-picker">
-              <HexColorPicker color={resolveColor(color)} onChange={(c) => { setColor(c); if (tool === "eraser") setTool("pen"); }} />
+              <HexColorPicker color={resolveColor(activeColor)} onChange={(c) => { setColor(c); if (tool === "eraser") setTool("pen"); }} />
             </div>
             <div className="flex items-center gap-2 mt-1">
               <div className="flex-1 flex items-center gap-2 bg-gray-50 dark:bg-ink-950 border border-gray-200 dark:border-ink-700 p-1.5 rounded-xl">
                 <div className="w-6 h-6 rounded-md shadow-inner border border-gray-200 dark:border-ink-700" style={{ backgroundColor: resolveColor(color) }} />
                 <input type="text" value={resolveColor(color)} onChange={(e) => setColor(e.target.value)} aria-label={t('whiteboard.customColor')}
-                  className="w-full bg-transparent text-sm font-mono uppercase text-gray-800 dark:text-gray-200 focus:outline-none" />
+                  className="w-full bg-transparent text-base sm:text-sm font-mono uppercase text-gray-800 dark:text-gray-200 focus:outline-none" />
               </div>
-              <Button onClick={handleSaveColor} variant="outline" aria-label={t('whiteboard.saveColor')} title={t('whiteboard.saveColor')}
+              <Button onClick={() => { handleSaveColor(); if (selected) pickColor(color); }} variant="outline" aria-label={t('whiteboard.saveColor')} title={t('whiteboard.saveColor')}
                 className="rounded-xl px-3 border-indigo-200 dark:border-indigo-500/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10">
                 <Plus className="w-4 h-4" />
               </Button>
@@ -778,7 +1036,7 @@ export default function Whiteboard() {
             {savedColors.length > 0 && (
               <div className="flex flex-wrap gap-1.5 px-1">
                 {savedColors.map((c) => (
-                  <button key={c} type="button" onClick={() => { setColor(c); if (tool === "eraser") setTool("pen"); }} aria-label={c}
+                  <button key={c} type="button" onClick={() => pickColor(c)} aria-label={c}
                     className="w-6 h-6 rounded-full border border-gray-200 dark:border-ink-700 hover:scale-110 transition-transform" style={{ backgroundColor: c }} />
                 ))}
               </div>
@@ -787,52 +1045,56 @@ export default function Whiteboard() {
         )}
       </div>
 
-      {/* BARRE D'OUTILS FLOTTANTE */}
-      <div className="absolute bottom-6 md:bottom-8 left-1/2 -translate-x-1/2 bg-white/95 dark:bg-ink-900/95 backdrop-blur-xl shadow-2xl border border-gray-200 dark:border-ink-700 p-2 md:p-3 rounded-2xl flex items-center gap-2 sm:gap-3 md:gap-5 max-w-[calc(100vw-1.5rem)] overflow-x-auto">
-        <div className="flex items-center gap-1 bg-gray-100/50 dark:bg-ink-950/50 p-1 rounded-xl shrink-0">
-          {[["pen", Pen], ["text", Type], ["eraser", Eraser]].map(([name, Icon]) => (
-            <button key={name} onClick={() => { setTool(name); setIsCustomColorOpen(false); }} aria-label={t(`whiteboard.tools.${name}`)} title={t(name === "text" ? 'whiteboard.tools.textHint' : `whiteboard.tools.${name}`)} aria-pressed={tool === name}
-              className={`p-2.5 md:p-3 rounded-lg transition-all ${tool === name ? "bg-indigo-600 dark:bg-indigo-500 text-white shadow-md" : "text-gray-500 dark:text-gray-400 hover:bg-white dark:hover:bg-ink-800"}`}>
+      {/* BARRE D'OUTILS FLOTTANTE (sur deux lignes sur téléphone : tout reste visible, rien à faire défiler) */}
+      <div onMouseDown={keepFocus}
+        className="absolute left-1/2 -translate-x-1/2 bg-white/95 dark:bg-ink-900/95 backdrop-blur-xl shadow-2xl border border-gray-200 dark:border-ink-700 p-1.5 md:p-2.5 rounded-2xl flex items-center gap-1.5 sm:gap-3 md:gap-4 w-max max-w-[calc(100vw-1rem)] flex-wrap justify-center select-none touch-manipulation"
+        style={{ bottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
+        <div className="flex items-center gap-0.5 bg-gray-100/50 dark:bg-ink-950/50 p-1 rounded-xl shrink-0">
+          {[["select", MousePointer2], ["pen", Pen], ["text", Type], ["eraser", Eraser]].map(([name, Icon]) => (
+            <button key={name} onClick={() => { if (textInput.visible) finalizeText(); setTool(name); setIsCustomColorOpen(false); if (name === "pen" || name === "eraser") setSelectedId(null); }}
+              aria-label={t(`whiteboard.tools.${name}`)} title={t(`whiteboard.tools.${name}Hint`, { defaultValue: t(`whiteboard.tools.${name}`) })} aria-pressed={tool === name}
+              className={`p-2 md:p-2.5 rounded-lg transition-all ${tool === name ? "bg-indigo-600 dark:bg-indigo-500 text-white shadow-md" : "text-gray-500 dark:text-gray-400 hover:bg-white dark:hover:bg-ink-800"}`}>
               <Icon className="w-5 h-5" />
             </button>
           ))}
         </div>
 
-        <div className="w-px h-8 bg-gray-200 dark:bg-ink-700 shrink-0"></div>
+        <div className="w-px h-8 bg-gray-200 dark:bg-ink-700 shrink-0 hidden sm:block"></div>
 
-        <div className={`flex items-center gap-1.5 shrink-0 transition-opacity ${tool === "eraser" ? "opacity-30 pointer-events-none" : "opacity-100"}`}>
+        <div className={`flex items-center gap-1.5 shrink-0 transition-opacity ${tool === "eraser" ? "opacity-30" : "opacity-100"}`}>
           {PRESET_COLORS.map((c) => (
             <button key={c} aria-label={t('whiteboard.colorLabel', { color: c === INK ? t('whiteboard.ink') : c })} title={c === INK ? t('whiteboard.ink') : c}
-              onClick={() => { setColor(c); if (tool === "eraser") setTool("pen"); setIsCustomColorOpen(false); }}
-              className={`w-7 h-7 md:w-8 md:h-8 rounded-full border-2 transition-all ${color === c && !isCustomColorOpen ? "border-indigo-500 scale-110 shadow-lg" : "border-transparent hover:scale-110 shadow-sm"}`}
+              onClick={() => { pickColor(c); setIsCustomColorOpen(false); }}
+              className={`w-7 h-7 md:w-8 md:h-8 rounded-full border-2 transition-all shrink-0 ${activeColor === c && !isCustomColorOpen && tool !== "eraser" ? "border-indigo-500 scale-110 shadow-lg" : "border-transparent hover:scale-110 shadow-sm"}`}
               style={{ backgroundColor: resolveColor(c), boxShadow: c === INK ? "inset 0 0 0 1px rgba(127,127,127,.5)" : undefined }} />
           ))}
           <button onClick={() => setIsCustomColorOpen(!isCustomColorOpen)} aria-label={t('whiteboard.customColor')} title={t('whiteboard.customColor')}
-            className={`w-7 h-7 md:w-8 md:h-8 rounded-full border-2 transition-all flex items-center justify-center bg-gradient-to-tr from-pink-400 via-purple-400 to-indigo-400 ${isCustomColorOpen ? "border-gray-900 dark:border-white scale-110 shadow-lg" : "border-transparent hover:scale-110 shadow-sm"}`}>
+            className={`w-7 h-7 md:w-8 md:h-8 rounded-full border-2 transition-all shrink-0 flex items-center justify-center bg-gradient-to-tr from-pink-400 via-purple-400 to-indigo-400 ${isCustomColorOpen ? "border-gray-900 dark:border-white scale-110 shadow-lg" : "border-transparent hover:scale-110 shadow-sm"}`}>
             <Palette className="w-4 h-4 text-white" />
           </button>
         </div>
 
         <div className="w-px h-8 bg-gray-200 dark:bg-ink-700 shrink-0 hidden md:block"></div>
 
-        {/* Taille : du stylo, de la gomme ou du texte (le cercle sous le curseur la montre aussi) */}
-        <div className="flex items-center gap-1 shrink-0 bg-gray-100/50 dark:bg-ink-950/50 p-1 rounded-xl" role="group" aria-label={t('whiteboard.size')}>
-          <span className="hidden md:block px-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-            {t(tool === "eraser" ? 'whiteboard.sizeEraser' : tool === "text" ? 'whiteboard.sizeText' : 'whiteboard.size')}
-          </span>
-          {BRUSH_SIZES.map((size, index) => (
-            <button key={size} aria-label={t('whiteboard.brushSize', { size: index + 1 })} title={t('whiteboard.brushSize', { size: index + 1 })} aria-pressed={lineWidth === size} onClick={() => setLineWidth(size)}
-              className={`w-8 h-8 md:w-10 md:h-10 flex items-center justify-center rounded-lg transition-all ${lineWidth === size ? "bg-white dark:bg-ink-800 ring-2 ring-indigo-500 shadow-md" : "hover:bg-white dark:hover:bg-ink-800"}`}>
-              {tool === "text"
-                ? <span className="font-bold leading-none text-gray-700 dark:text-gray-200" style={{ fontSize: 10 + index * 4 }}>A</span>
-                : <Circle style={{ width: 4 + index * 5, height: 4 + index * 5, color: tool === "eraser" ? "#9ca3af" : resolveColor(color), fill: "currentColor" }} />}
-            </button>
-          ))}
+        {/* Taille : du stylo, de la gomme, du texte ou de l'élément sélectionné */}
+        <div className="flex items-center gap-0.5 shrink-0 bg-gray-100/50 dark:bg-ink-950/50 p-1 rounded-xl" role="group" aria-label={t('whiteboard.size')}>
+          <span className="hidden md:block px-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{t(sizeLabel)}</span>
+          {BRUSH_SIZES.map((size, index) => {
+            const isText = tool === "text" || (selected?.tool === "text" && !textInput.visible && tool === "select");
+            return (
+              <button key={size} aria-label={t('whiteboard.brushSize', { size: index + 1 })} title={t('whiteboard.brushSize', { size: index + 1 })} aria-pressed={activeSize === size} onClick={() => pickSize(size)}
+                className={`w-8 h-8 md:w-10 md:h-10 flex items-center justify-center rounded-lg transition-all ${activeSize === size ? "bg-white dark:bg-ink-800 ring-2 ring-indigo-500 shadow-md" : "hover:bg-white dark:hover:bg-ink-800"}`}>
+                {isText
+                  ? <span className="font-bold leading-none text-gray-700 dark:text-gray-200" style={{ fontSize: 10 + index * 4 }}>A</span>
+                  : <Circle style={{ width: 4 + index * 5, height: 4 + index * 5, color: tool === "eraser" ? "#9ca3af" : resolveColor(activeColor), fill: "currentColor" }} />}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="w-px h-8 bg-gray-200 dark:bg-ink-700 shrink-0"></div>
+        <div className="w-px h-8 bg-gray-200 dark:bg-ink-700 shrink-0 hidden sm:block"></div>
 
-        <button onClick={clearBoard} aria-label={t('whiteboard.tools.clearAll')} title={t('whiteboard.tools.clearAll')} className="p-2.5 md:p-3 text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-xl shrink-0">
+        <button onClick={clearBoard} aria-label={t('whiteboard.tools.clearPage')} title={t('whiteboard.tools.clearPage')} className="p-2 md:p-2.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-xl shrink-0">
           <Trash2 className="w-5 h-5" />
         </button>
       </div>

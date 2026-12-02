@@ -334,17 +334,31 @@ service cloud.firestore {
           && request.resource.data.get('page', 0) >= 0 && request.resource.data.get('page', 0) < 200;
         // Défaire (ses propres traits) et "Effacer la page" (tous les membres)
         allow delete: if isBoardMember();
-        // Déplacer un texte (x, y : textes seulement) ; renuméroter les traits quand une page est
-        // supprimée (page). Rien d'autre ne change : auteur, couleur, contenu restent intacts.
+        // Modifier un élément (tous les membres, comme pour l'effacer) : déplacer (x, y d'un texte ;
+        // points d'un trait), modifier un texte, changer couleur / taille, renuméroter la page quand
+        // une page est supprimée. L'auteur et le type d'élément ne changent jamais.
+        function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+        function isText() { return resource.data.get('tool', '') == 'text'; }
         allow update: if isBoardMember() && notBanned() && boardActive()
-          && onlyChanges(['x', 'y', 'page'])
+          && onlyChanges(['x', 'y', 'page', 'points', 'text', 'color', 'fontSize', 'width'])
           && request.resource.data.get('page', 0) is int
           && request.resource.data.get('page', 0) >= 0 && request.resource.data.get('page', 0) < 200
-          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['x', 'y'])
-            || (resource.data.get('tool', '') == 'text'
+          && (!changed().hasAny(['x', 'y'])
+            || (isText()
               && request.resource.data.x is number && request.resource.data.y is number
               && request.resource.data.x >= 0 && request.resource.data.x <= 1200
-              && request.resource.data.y >= 0 && request.resource.data.y <= 800));
+              && request.resource.data.y >= 0 && request.resource.data.y <= 800))
+          && (!changed().hasAny(['points'])
+            || (!isText() && request.resource.data.points is list && request.resource.data.points.size() <= 6000))
+          && (!changed().hasAny(['text'])
+            || (isText() && request.resource.data.text is string
+              && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000))
+          && (!changed().hasAny(['fontSize'])
+            || (request.resource.data.fontSize is number && request.resource.data.fontSize >= 8 && request.resource.data.fontSize <= 200))
+          && (!changed().hasAny(['width'])
+            || (request.resource.data.width is number && request.resource.data.width >= 1 && request.resource.data.width <= 100))
+          && (!changed().hasAny(['color'])
+            || (request.resource.data.color is string && request.resource.data.color.size() <= 32));
       }
     }
 

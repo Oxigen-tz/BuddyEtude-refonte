@@ -1330,9 +1330,9 @@ export default {
         closeBoard: "Close whiteboard",
         title: "Whiteboard",
         undo: "Undo",
-        undoTitle: "Undo last stroke (Ctrl+Z)",
+        undoTitle: "Undo (Ctrl+Z)",
         redo: "Redo",
-        redoTitle: "Redo the undone stroke (Ctrl+Y)",
+        redoTitle: "Redo (Ctrl+Y)",
         export: "Export",
         customColor: "Custom color",
         colorLabel: "Color {{color}}",
@@ -1340,6 +1340,10 @@ export default {
         closePicker: "Close the color picker",
         saveColor: "Save this color",
         ink: "Ink (black / white depending on the theme)",
+        selection: {
+          edit: "Edit",
+          delete: "Delete"
+        },
         textPlaceholder: "Write here...",
         clearConfirm: "Are you sure you want to clear everything?",
         clearPageConfirm: "Clear all drawings on this page?",
@@ -1376,10 +1380,13 @@ export default {
         tooLarge: "The whiteboard is too full to sync. Export it, then clear it to keep going.",
         tools: {
           pen: "Pen",
+          select: "Select",
+          selectHint: "Select: click a text or drawing to move it, change its color or size, edit or delete it",
           text: "Text",
-          textHint: "Text: click to write, drag a text to move it",
+          textHint: "Text: click to write, click a text to edit it, drag it to move it (Shift+Enter: new line)",
           eraser: "Eraser",
-          clearAll: "Clear the whole whiteboard"
+          clearAll: "Clear the whole whiteboard",
+          clearPage: "Clear the page"
         }
       }
     }

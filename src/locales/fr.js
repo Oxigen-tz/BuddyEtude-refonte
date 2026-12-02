@@ -1330,9 +1330,9 @@ export default {
         closeBoard: "Fermer le tableau",
         title: "Tableau blanc",
         undo: "Défaire",
-        undoTitle: "Défaire le dernier trait (Ctrl+Z)",
+        undoTitle: "Défaire (Ctrl+Z)",
         redo: "Refaire",
-        redoTitle: "Refaire le trait défait (Ctrl+Y)",
+        redoTitle: "Refaire (Ctrl+Y)",
         export: "Exporter",
         customColor: "Couleur personnalisée",
         colorLabel: "Couleur {{color}}",
@@ -1340,7 +1340,11 @@ export default {
         closePicker: "Fermer le sélecteur de couleur",
         saveColor: "Enregistrer cette couleur",
         ink: "Encre (noir / blanc selon le thème)",
-        textPlaceholder: "Écris ici...",
+        textPlaceholder: "Écris ici…",
+        selection: {
+          edit: "Modifier",
+          delete: "Supprimer"
+        },
         clearConfirm: "Tu veux vraiment tout effacer ?",
         clearPageConfirm: "Effacer tous les dessins de cette page ?",
         pageOf: "{{page}} / {{count}}",
@@ -1375,11 +1379,14 @@ export default {
         saveError: "Synchronisation impossible : tes derniers tracés n'ont pas été enregistrés.",
         tooLarge: "Le tableau est trop chargé pour être synchronisé. Exporte-le puis efface-le pour continuer.",
         tools: {
+          select: "Sélection",
+          selectHint: "Sélection : clique sur un texte ou un dessin pour le déplacer, changer sa couleur ou sa taille, le modifier ou le supprimer",
           pen: "Stylo",
           text: "Texte",
-          textHint: "Texte : clique pour écrire, fais glisser un texte pour le déplacer",
+          textHint: "Texte : clique pour écrire, clique sur un texte pour le modifier, fais-le glisser pour le déplacer (Maj+Entrée : nouvelle ligne)",
           eraser: "Gomme",
-          clearAll: "Effacer tout le tableau"
+          clearAll: "Effacer tout le tableau",
+          clearPage: "Effacer la page"
         }
       }
     }
