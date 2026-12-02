@@ -1347,6 +1347,12 @@ export default {
         prevPage: "Previous page",
         nextPage: "Next page",
         addPage: "Add a page",
+        deletePage: "Delete this page",
+        deletePageConfirm: "Delete page {{page}} and everything on it? The following pages move up one.",
+        pageDeleted: "Page {{page}} deleted",
+        size: "Size",
+        sizeEraser: "Eraser",
+        sizeText: "Text",
         exportNoBackground: "The PDF background couldn't be included in the image: only the drawings are exported.",
         import: {
           button: "Import (PDF, photo)",
@@ -1371,6 +1377,7 @@ export default {
         tools: {
           pen: "Pen",
           text: "Text",
+          textHint: "Text: click to write, drag a text to move it",
           eraser: "Eraser",
           clearAll: "Clear the whole whiteboard"
         }

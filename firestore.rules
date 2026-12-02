@@ -334,7 +334,17 @@ service cloud.firestore {
           && request.resource.data.get('page', 0) >= 0 && request.resource.data.get('page', 0) < 200;
         // Défaire (ses propres traits) et "Effacer la page" (tous les membres)
         allow delete: if isBoardMember();
-        allow update: if false;
+        // Déplacer un texte (x, y : textes seulement) ; renuméroter les traits quand une page est
+        // supprimée (page). Rien d'autre ne change : auteur, couleur, contenu restent intacts.
+        allow update: if isBoardMember() && notBanned() && boardActive()
+          && onlyChanges(['x', 'y', 'page'])
+          && request.resource.data.get('page', 0) is int
+          && request.resource.data.get('page', 0) >= 0 && request.resource.data.get('page', 0) < 200
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['x', 'y'])
+            || (resource.data.get('tool', '') == 'text'
+              && request.resource.data.x is number && request.resource.data.y is number
+              && request.resource.data.x >= 0 && request.resource.data.x <= 1200
+              && request.resource.data.y >= 0 && request.resource.data.y <= 800));
       }
     }
 

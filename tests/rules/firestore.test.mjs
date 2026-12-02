@@ -116,6 +116,16 @@ export async function firestoreTests(env, t) {
   await t("trait : au nom de l'autre refusé", assertFails(addDoc(collection(b, "whiteboards", pair, "strokes"), { uid: A, tool: "pen", points: [1, 2] })));
   await t("trait : trop de points refusé", assertFails(addDoc(collection(a, "whiteboards", pair, "strokes"), { uid: A, tool: "pen", points: new Array(6001).fill(1) })));
   await t("trait : modification refusée", assertFails(updateDoc(doc(a, "whiteboards", pair, "strokes", stroke.id), { color: "red" })));
+  let txt;
+  await t("texte : ajout", assertSucceeds((async () => { txt = await addDoc(collection(a, "whiteboards", pair, "strokes"), { uid: A, tool: "text", text: "Bonjour", color: "ink", x: 10, y: 20, fontSize: 24, page: 0, createdAt: serverTimestamp() }); })()));
+  await t("texte : déplacé par le binôme", assertSucceeds(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { x: 300, y: 200 })));
+  await t("texte : hors du tableau refusé", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { x: 5000 })));
+  await t("texte : contenu non modifiable", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { text: "pirate" })));
+  await t("texte : auteur non modifiable", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { uid: B, x: 1 })));
+  await t("texte : un tiers ne le déplace pas", assertFails(updateDoc(doc(c, "whiteboards", pair, "strokes", txt.id), { x: 1 })));
+  await t("trait : pas de x/y sur un trait de stylo", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", stroke.id), { x: 1, y: 1 })));
+  await t("trait : renuméroté (page supprimée)", assertSucceeds(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { page: 1 })));
+  await t("trait : numéro de page négatif refusé", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { page: -1 })));
   await t("tableau : ajout de pages et d'un fond PDF", assertSucceeds(updateDoc(doc(a, "whiteboards", pair), { pageCount: 3, backgrounds: { 1: "https://x/p1.jpg" } })));
   await t("tableau : nombre de pages invalide refusé", assertFails(updateDoc(doc(a, "whiteboards", pair), { pageCount: 0 })));
   await t("trait : sur une autre page", assertSucceeds(addDoc(collection(b, "whiteboards", pair, "strokes"), { uid: B, tool: "pen", points: [1, 2], page: 2, createdAt: serverTimestamp() })));

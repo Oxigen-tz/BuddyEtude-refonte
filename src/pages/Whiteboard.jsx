@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { HexColorPicker } from "react-colorful";
 import { toast } from "sonner";
-import { X, Eraser, Pen, Trash2, Download, Circle, Palette, Plus, Undo2, Redo2, Type, ChevronLeft, ChevronRight, FileUp, Loader2 } from "lucide-react";
+import { X, Eraser, Pen, Trash2, Download, Circle, Palette, Plus, Undo2, Redo2, Type, ChevronLeft, ChevronRight, FileUp, FileMinus, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/AuthContext";
 import { pairMembers } from "@/lib/pairs";
@@ -58,7 +58,9 @@ export default function Whiteboard() {
       () => setGroup(null));
   }, [groupId, user?.uid]);
   const isValidBoard = isGroupBoard ? Boolean(group) : Boolean(members && user?.uid && members.includes(user.uid));
-  const closeTo = isGroupBoard ? `/Groups?id=${groupId}` : "/Messages";
+  // Fermer : retour à la conversation avec ce binôme (ou au groupe), pas à la liste
+  const partnerUid = members?.find((uid) => uid !== user?.uid);
+  const closeTo = isGroupBoard ? `/Groups?id=${groupId}` : partnerUid ? `/Messages?chat=${encodeURIComponent(partnerUid)}` : "/Messages";
 
   const canvasRef = useRef(null);
   const [tool, setTool] = useState("pen");
@@ -80,6 +82,10 @@ export default function Whiteboard() {
   const pdfInputRef = useRef(null);
   const [legacyImage, setLegacyImage] = useState(null);   // ancien format (image entière)
   const drawingRef = useRef(null);                         // trait en cours : { tool, color, width, points }
+  const pointerRef = useRef(null);                         // doigt / stylet / souris qui dessine
+  const moveRef = useRef(null);                            // texte en cours de déplacement
+  const [moving, setMoving] = useState(null);              // { id, x, y } : position affichée pendant le glisser
+  const previewRef = useRef(null);                         // cercle qui montre la taille du stylo / de la gomme
 
   const [isDarkMode, setIsDarkMode] = useState(() => document.documentElement.classList.contains("dark"));
   useEffect(() => {
@@ -182,11 +188,11 @@ export default function Whiteboard() {
     ctx.globalCompositeOperation = "source-over";
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (legacyImage && page === 0) ctx.drawImage(legacyImage, 0, 0);
-    pageStrokes.forEach((s) => drawStroke(ctx, s));
+    pageStrokes.forEach((s) => drawStroke(ctx, moving && s.id === moving.id ? { ...s, x: moving.x, y: moving.y } : s));
     // Le trait en cours est redessiné par-dessus : un trait du binôme reçu pendant qu'on dessine
     // ne l'efface plus
     if (drawingRef.current) drawStroke(ctx, drawingRef.current);
-  }, [pageStrokes, legacyImage, page, drawStroke]);
+  }, [pageStrokes, legacyImage, page, drawStroke, moving]);
 
   useEffect(() => { redraw(); }, [redraw]);
 
@@ -213,10 +219,32 @@ export default function Whiteboard() {
     }
   };
 
+  // Texte de la page sous le point (le plus récent d'abord, c'est celui qui est dessiné au-dessus)
+  const textAt = (x, y) => {
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return null;
+    for (let i = pageStrokes.length - 1; i >= 0; i--) {
+      const s = pageStrokes[i];
+      if (s.tool !== "text" || !s.text) continue;
+      const size = s.fontSize || 24;
+      ctx.font = `600 ${size}px Inter, sans-serif`;
+      const w = ctx.measureText(s.text).width;
+      if (x >= s.x - 8 && x <= s.x + w + 8 && y >= s.y - 8 && y <= s.y + size * 1.25 + 8) return s;
+    }
+    return null;
+  };
+
   const startDrawing = (e) => {
     if (tool === "text") {
       if (textInput.visible) { finalizeText(); return; }
       const { x, y } = getPoint(e);
+      // Sur un texte existant : on le déplace (glisser), sinon on en écrit un nouveau
+      const hit = textAt(x, y);
+      if (hit) {
+        moveRef.current = { id: hit.id, offX: x - hit.x, offY: y - hit.y, x: hit.x, y: hit.y, moved: false };
+        setMoving({ id: hit.id, x: hit.x, y: hit.y });
+        return;
+      }
       setTextInput({ visible: true, x, y, text: "" });
       setTimeout(() => textInputRef.current?.focus(), 50);
       return;
@@ -227,6 +255,15 @@ export default function Whiteboard() {
   };
 
   const draw = (e) => {
+    const mv = moveRef.current;
+    if (mv) {
+      const { x, y } = getPoint(e);
+      mv.x = Math.max(0, Math.min(CANVAS_WIDTH - 20, Math.round(x - mv.offX)));
+      mv.y = Math.max(0, Math.min(CANVAS_HEIGHT - 20, Math.round(y - mv.offY)));
+      mv.moved = true;
+      setMoving({ id: mv.id, x: mv.x, y: mv.y });
+      return;
+    }
     const current = drawingRef.current;
     if (!current) return;
     const { x, y } = getPoint(e);
@@ -245,6 +282,15 @@ export default function Whiteboard() {
   };
 
   const stopDrawing = () => {
+    const mv = moveRef.current;
+    if (mv) {
+      moveRef.current = null;
+      if (!mv.moved) { setMoving(null); return; }
+      updateDoc(doc(db, "whiteboards", boardId, "strokes", mv.id), { x: mv.x, y: mv.y })
+        .catch((error) => { console.error(error); toast.error(t('whiteboard.saveError')); })
+        .finally(() => setMoving((m) => (m?.id === mv.id ? null : m)));
+      return;
+    }
     const current = drawingRef.current;
     if (!current) return;
     drawingRef.current = null;
@@ -363,10 +409,55 @@ export default function Whiteboard() {
     link.click();
   };
 
+  // --- Pointeur (souris, doigt, stylet) : capturé sur le tableau, le trait continue même si on
+  // déborde un instant du cadre (avant, sortir du tableau coupait le trait et il fallait rappuyer)
+  const showPreview = (e) => {
+    const el = previewRef.current;
+    const canvas = canvasRef.current;
+    if (!el || !canvas) return;
+    if (tool === "text" || e.pointerType === "touch") { el.style.display = "none"; return; }
+    const rect = canvas.getBoundingClientRect();
+    const d = Math.max(6, (tool === "eraser" ? lineWidth * 4 : lineWidth) * (rect.width / CANVAS_WIDTH));
+    el.style.display = "block";
+    el.style.width = `${d}px`;
+    el.style.height = `${d}px`;
+    el.style.transform = `translate(${e.clientX - rect.left - d / 2}px, ${e.clientY - rect.top - d / 2}px)`;
+  };
+  const hidePreview = () => { if (previewRef.current) previewRef.current.style.display = "none"; };
+  useEffect(hidePreview, [tool]);
+
+  const onPointerDown = (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    // Un deuxième doigt (paume) n'interrompt pas le trait en cours. Même pointeur : son relâchement
+    // a été perdu (ex. la zone de texte apparue sous le curseur), on repart proprement.
+    if (pointerRef.current != null && pointerRef.current !== e.pointerId) return;
+    if (pointerRef.current === e.pointerId) stopDrawing();
+    pointerRef.current = e.pointerId;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    startDrawing(e);
+  };
+  const onPointerMove = (e) => {
+    showPreview(e);
+    if (pointerRef.current == null && tool === "text") {
+      // Curseur « déplacer » au survol d'un texte
+      const { x, y } = getPoint(e);
+      e.currentTarget.style.cursor = textAt(x, y) ? "move" : "";
+    }
+    if (e.pointerId !== pointerRef.current) return;
+    draw(e);
+  };
+  const onPointerEnd = (e) => {
+    if (e.pointerId !== pointerRef.current) return;
+    pointerRef.current = null;
+    stopDrawing();
+  };
+
   // --- Pages
   const goToPage = (n) => {
     if (n < 0 || n >= pageCount) return;
     drawingRef.current = null;
+    moveRef.current = null;
+    setMoving(null);
     setTextInput({ visible: false, x: 0, y: 0, text: "" });
     setPage(n);
   };
@@ -375,6 +466,46 @@ export default function Whiteboard() {
     try {
       await updateDoc(doc(db, "whiteboards", boardId), { pageCount: pageCount + 1 });
       setPage(pageCount);
+    } catch (error) {
+      console.error(error);
+      toast.error(t('whiteboard.saveError'));
+    }
+  };
+  // Supprimer la page affichée : ses traits sont effacés, les pages suivantes remontent d'un cran
+  // (traits renumérotés, fonds décalés). Il reste toujours au moins une page.
+  const deletePage = async () => {
+    if (pageCount <= 1) return;
+    const p = page;
+    if (!window.confirm(t('whiteboard.deletePageConfirm', { page: p + 1 }))) return;
+    try {
+      const ops = [];
+      strokes.forEach((s) => {
+        const sp = s.page || 0;
+        const ref = doc(db, "whiteboards", boardId, "strokes", s.id);
+        if (sp === p) ops.push((b) => b.delete(ref));
+        else if (sp > p) ops.push((b) => b.update(ref, { page: sp - 1 }));
+      });
+      for (let i = 0; i < ops.length; i += 450) {
+        const batch = writeBatch(db);
+        ops.slice(i, i + 450).forEach((op) => op(batch));
+        await batch.commit();
+      }
+      const nextBackgrounds = {};
+      Object.entries(backgrounds).forEach(([k, url]) => {
+        const n = Number(k);
+        if (n < p) nextBackgrounds[n] = url;
+        else if (n > p) nextBackgrounds[n - 1] = url;
+      });
+      const update = { pageCount: pageCount - 1, backgrounds: nextBackgrounds };
+      if (p === 0 && legacyImage) update.image = null;
+      await updateDoc(doc(db, "whiteboards", boardId), update);
+      setRedoStack((stack) => stack
+        .filter((r) => r.page !== p)
+        .map((r) => (r.page > p ? { ...r, page: r.page - 1, data: { ...r.data, page: r.page - 1 } } : r)));
+      drawingRef.current = null;
+      setTextInput({ visible: false, x: 0, y: 0, text: "" });
+      setPage(Math.min(p, pageCount - 2));
+      toast.success(t('whiteboard.pageDeleted', { page: p + 1 }));
     } catch (error) {
       console.error(error);
       toast.error(t('whiteboard.saveError'));
@@ -538,6 +669,9 @@ export default function Whiteboard() {
           <Button variant="ghost" size="icon" onClick={addPage} disabled={pageCount >= MAX_PAGES} aria-label={t('whiteboard.addPage')} title={t('whiteboard.addPage')} className="rounded-xl h-9 w-9">
             <Plus className="w-4 h-4" />
           </Button>
+          <Button variant="ghost" size="icon" onClick={deletePage} disabled={pageCount <= 1} aria-label={t('whiteboard.deletePage')} title={t('whiteboard.deletePage')} className="rounded-xl h-9 w-9 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 disabled:text-gray-400">
+            <FileMinus className="w-4 h-4" />
+          </Button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -571,17 +705,23 @@ export default function Whiteboard() {
             ref={canvasRef}
             width={CANVAS_WIDTH}
             height={CANVAS_HEIGHT}
-            onMouseDown={startDrawing}
-            onMouseMove={draw}
-            onMouseUp={stopDrawing}
-            onMouseLeave={stopDrawing}
-            onTouchStart={(e) => { e.preventDefault(); startDrawing(e); }}
-            onTouchMove={(e) => { e.preventDefault(); draw(e); }}
-            onTouchEnd={(e) => { e.preventDefault(); stopDrawing(); }}
-            onTouchCancel={(e) => { e.preventDefault(); stopDrawing(); }}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerEnd}
+            onPointerCancel={onPointerEnd}
+            onLostPointerCapture={onPointerEnd}
+            onPointerLeave={hidePreview}
             style={{ width: "100%", maxWidth: `${CANVAS_WIDTH}px`, aspectRatio: `${CANVAS_WIDTH} / ${CANVAS_HEIGHT}`, touchAction: "none" }}
-            className={`relative ${tool === "text" ? "cursor-text" : "cursor-crosshair"}`}
+            className={`relative ${tool === "text" ? "cursor-text" : "cursor-none"}`}
           />
+          {/* Taille réelle du stylo / de la gomme, sous le curseur */}
+          <div ref={previewRef} aria-hidden="true"
+            className="absolute left-0 top-0 rounded-full pointer-events-none z-40 hidden"
+            style={{
+              border: tool === "eraser" ? "1.5px dashed #6b7280" : `2px solid ${resolveColor(color)}`,
+              background: tool === "eraser" ? "rgba(255,255,255,.35)" : "transparent",
+              boxShadow: "0 0 0 1px rgba(255,255,255,.85), 0 0 0 2px rgba(0,0,0,.25)",
+            }} />
 
           {textInput.visible && (
             <input
@@ -651,7 +791,7 @@ export default function Whiteboard() {
       <div className="absolute bottom-6 md:bottom-8 left-1/2 -translate-x-1/2 bg-white/95 dark:bg-ink-900/95 backdrop-blur-xl shadow-2xl border border-gray-200 dark:border-ink-700 p-2 md:p-3 rounded-2xl flex items-center gap-2 sm:gap-3 md:gap-5 max-w-[calc(100vw-1.5rem)] overflow-x-auto">
         <div className="flex items-center gap-1 bg-gray-100/50 dark:bg-ink-950/50 p-1 rounded-xl shrink-0">
           {[["pen", Pen], ["text", Type], ["eraser", Eraser]].map(([name, Icon]) => (
-            <button key={name} onClick={() => { setTool(name); setIsCustomColorOpen(false); }} aria-label={t(`whiteboard.tools.${name}`)} title={t(`whiteboard.tools.${name}`)} aria-pressed={tool === name}
+            <button key={name} onClick={() => { setTool(name); setIsCustomColorOpen(false); }} aria-label={t(`whiteboard.tools.${name}`)} title={t(name === "text" ? 'whiteboard.tools.textHint' : `whiteboard.tools.${name}`)} aria-pressed={tool === name}
               className={`p-2.5 md:p-3 rounded-lg transition-all ${tool === name ? "bg-indigo-600 dark:bg-indigo-500 text-white shadow-md" : "text-gray-500 dark:text-gray-400 hover:bg-white dark:hover:bg-ink-800"}`}>
               <Icon className="w-5 h-5" />
             </button>
@@ -675,11 +815,17 @@ export default function Whiteboard() {
 
         <div className="w-px h-8 bg-gray-200 dark:bg-ink-700 shrink-0 hidden md:block"></div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Taille : du stylo, de la gomme ou du texte (le cercle sous le curseur la montre aussi) */}
+        <div className="flex items-center gap-1 shrink-0 bg-gray-100/50 dark:bg-ink-950/50 p-1 rounded-xl" role="group" aria-label={t('whiteboard.size')}>
+          <span className="hidden md:block px-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+            {t(tool === "eraser" ? 'whiteboard.sizeEraser' : tool === "text" ? 'whiteboard.sizeText' : 'whiteboard.size')}
+          </span>
           {BRUSH_SIZES.map((size, index) => (
-            <button key={size} aria-label={t('whiteboard.brushSize', { size })} title={t('whiteboard.brushSize', { size })} aria-pressed={lineWidth === size} onClick={() => setLineWidth(size)}
-              className={`w-8 h-8 md:w-10 md:h-10 flex items-center justify-center rounded-xl transition-all ${lineWidth === size ? "bg-gray-100 dark:bg-ink-800 shadow-inner" : "hover:bg-gray-50 dark:hover:bg-ink-950"}`}>
-              <Circle className="fill-gray-700 dark:fill-gray-300 text-gray-700 dark:text-gray-300" style={{ width: 4 + index * 4, height: 4 + index * 4 }} />
+            <button key={size} aria-label={t('whiteboard.brushSize', { size: index + 1 })} title={t('whiteboard.brushSize', { size: index + 1 })} aria-pressed={lineWidth === size} onClick={() => setLineWidth(size)}
+              className={`w-8 h-8 md:w-10 md:h-10 flex items-center justify-center rounded-lg transition-all ${lineWidth === size ? "bg-white dark:bg-ink-800 ring-2 ring-indigo-500 shadow-md" : "hover:bg-white dark:hover:bg-ink-800"}`}>
+              {tool === "text"
+                ? <span className="font-bold leading-none text-gray-700 dark:text-gray-200" style={{ fontSize: 10 + index * 4 }}>A</span>
+                : <Circle style={{ width: 4 + index * 5, height: 4 + index * 5, color: tool === "eraser" ? "#9ca3af" : resolveColor(color), fill: "currentColor" }} />}
             </button>
           ))}
         </div>

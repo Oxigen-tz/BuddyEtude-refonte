@@ -1347,6 +1347,12 @@ export default {
         prevPage: "Page précédente",
         nextPage: "Page suivante",
         addPage: "Ajouter une page",
+        deletePage: "Supprimer cette page",
+        deletePageConfirm: "Supprimer la page {{page}} et tout ce qu'elle contient ? Les pages suivantes remontent d'un cran.",
+        pageDeleted: "Page {{page}} supprimée",
+        size: "Taille",
+        sizeEraser: "Gomme",
+        sizeText: "Texte",
         exportNoBackground: "Le fond PDF n'a pas pu être inclus dans l'image : seuls les dessins sont exportés.",
         import: {
           button: "Importer (PDF, photo)",
@@ -1371,6 +1377,7 @@ export default {
         tools: {
           pen: "Stylo",
           text: "Texte",
+          textHint: "Texte : clique pour écrire, fais glisser un texte pour le déplacer",
           eraser: "Gomme",
           clearAll: "Effacer tout le tableau"
         }
