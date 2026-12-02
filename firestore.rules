@@ -213,6 +213,10 @@ service cloud.firestore {
         && request.resource.data.get('unreadBy', []).toSet()
              .difference(request.resource.data.participants.toSet().difference([me()].toSet()))
              .size() == 0
+        // « Pas encore distribué » (accusé ✓ / ✓✓) : seulement l'autre participant
+        && request.resource.data.get('undeliveredBy', []).toSet()
+             .difference(request.resource.data.participants.toSet().difference([me()].toSet()))
+             .size() == 0
         && request.resource.data.get('text', '').size() <= 4000
         // Pièce jointe : uniquement un fichier de notre stockage (pas de lien « javascript: »)
         && (request.resource.data.get('fileUrl', null) == null || isStorageUrl(request.resource.data.fileUrl))
@@ -225,11 +229,17 @@ service cloud.firestore {
         && onlyChanges(['text', 'isEdited'])
         && request.resource.data.text.size() <= 4000;
 
-      // Le destinataire marque comme lu : il ne peut que se retirer de unreadBy
+      // Le destinataire marque comme distribué (undeliveredBy) ou lu (unreadBy) : il ne peut que
+      // s'en retirer lui-même. Les anciens messages n'ont pas undeliveredBy : liste vide par défaut.
+      function onlyRemovesMe(field) {
+        return request.resource.data.get(field, []) == resource.data.get(field, [])
+          || request.resource.data.get(field, []) == resource.data.get(field, []).removeAll([me()]);
+      }
       allow update: if signedIn()
         && me() in resource.data.participants
-        && onlyChanges(['unreadBy'])
-        && request.resource.data.unreadBy == resource.data.unreadBy.removeAll([me()]);
+        && onlyChanges(['unreadBy', 'undeliveredBy'])
+        && onlyRemovesMe('unreadBy')
+        && onlyRemovesMe('undeliveredBy');
 
       allow delete: if signedIn() && resource.data.senderUid == me();
     }

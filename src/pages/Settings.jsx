@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import {
   User, Palette, Bell, Shield, Trash2, Loader2, Mail, Lock, KeyRound, BadgeCheck, ChevronRight,
-  BellRing, Smartphone, CalendarDays, Eye, UserX, FileText, Scale, Info, Globe, ArrowUpRight
+  BellRing, Smartphone, CalendarDays, Eye, UserX, FileText, Scale, Info, Globe, ArrowUpRight, CheckCheck
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { SettingsSection, SettingRow, ThemeCard, IconTile } from "@/components/settings/SettingsUI";
@@ -52,6 +52,8 @@ export default function Settings() {
   // Visibilité du profil : stockée dans users/{uid}.profile_visible (true par défaut)
   const [profileVisible, setProfileVisible] = useState(true);
   const [visibilityLoaded, setVisibilityLoaded] = useState(false);
+  // Confirmations de lecture (✓✓ « lu » dans les messages) : users/{uid}.read_receipts (true par défaut)
+  const [readReceipts, setReadReceipts] = useState(true);
 
   // Alertes de demandes : réglage propre à l'appareil (voir lib/preferences.js)
   const [requestAlerts, setRequestAlerts] = useState(() => getRequestAlertsEnabled());
@@ -65,6 +67,7 @@ export default function Settings() {
         if (cancelled) return;
         if (snap.exists()) setPublicProfile(snap.data());
         if (snap.exists() && snap.data().profile_visible === false) setProfileVisible(false);
+        if (snap.exists() && snap.data().read_receipts === false) setReadReceipts(false);
       })
       .catch((error) => console.error("Erreur de lecture des préférences:", error))
       .finally(() => { if (!cancelled) setVisibilityLoaded(true); });
@@ -96,6 +99,19 @@ export default function Settings() {
     } catch (error) {
       console.error("Erreur d'enregistrement de la visibilité:", error);
       setProfileVisible(!value);
+      toast.error(t('settings.toast.error'));
+    }
+  };
+
+  const handleReadReceiptsChange = async (value) => {
+    if (!user?.uid) return;
+    setReadReceipts(value);
+    try {
+      await setDoc(doc(db, "users", user.uid), { read_receipts: value }, { merge: true });
+      toast.success(t('settings.toast.saved'));
+    } catch (error) {
+      console.error("Erreur d'enregistrement des confirmations de lecture:", error);
+      setReadReceipts(!value);
       toast.error(t('settings.toast.error'));
     }
   };
@@ -477,6 +493,9 @@ export default function Settings() {
                   <SettingsSection title={t('settingsUi.privacy.visibilityTitle')} desc={t('settingsUi.privacy.visibilityDesc')}>
                     <SettingRow icon={Eye} tone="lime" title={t('settings.preferences.profileVisibility')} desc={t('settings.preferences.profileVisibilityDesc')} htmlFor="pref-visible">
                       <Switch id="pref-visible" aria-label={t('settings.preferences.profileVisibility')} checked={profileVisible} onCheckedChange={handleVisibilityChange} disabled={!visibilityLoaded} className={switchClass} />
+                    </SettingRow>
+                    <SettingRow icon={CheckCheck} tone="brand" title={t('settings.preferences.readReceipts')} desc={t('settings.preferences.readReceiptsDesc')} htmlFor="pref-receipts">
+                      <Switch id="pref-receipts" aria-label={t('settings.preferences.readReceipts')} checked={readReceipts} onCheckedChange={handleReadReceiptsChange} disabled={!visibilityLoaded} className={switchClass} />
                     </SettingRow>
                   </SettingsSection>
 

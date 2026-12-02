@@ -64,6 +64,19 @@ export async function firestoreTests(env, t) {
   await t("non-lu : non-lus d'un autre refusés", assertFails(getDocs(query(collection(c, "messages"), where("unreadBy", "array-contains", B)))));
   await t("non-lu : l'expéditeur n'efface pas le non-lu", assertFails(updateDoc(doc(a, "messages", msg.id), { unreadBy: [] })));
   await t("non-lu : le destinataire marque comme lu", assertSucceeds(updateDoc(doc(b, "messages", msg.id), { unreadBy: arrayRemove(B) })));
+  // Accusés de réception : « distribué » (undeliveredBy) en plus de « lu » (unreadBy)
+  let rcpt;
+  await t("accusé : envoi avec undeliveredBy = destinataire", assertSucceeds((async () => { rcpt = await addDoc(collection(a, "messages"), { chatId: pair, participants: pairList, senderUid: A, text: "tu es là ?", unreadBy: [B], undeliveredBy: [B], createdAt: serverTimestamp() }); })()));
+  await t("accusé : undeliveredBy hors conversation refusé", assertFails(addDoc(collection(a, "messages"), { chatId: pair, participants: pairList, senderUid: A, text: "x", unreadBy: [B], undeliveredBy: [B, C] })));
+  await t("accusé : l'expéditeur ne se marque pas distribué à la place du destinataire", assertFails(updateDoc(doc(a, "messages", rcpt.id), { undeliveredBy: [] })));
+  await t("accusé : un tiers ne touche pas aux accusés", assertFails(updateDoc(doc(c, "messages", rcpt.id), { undeliveredBy: arrayRemove(B) })));
+  await t("accusé : le destinataire marque comme distribué (sans lire)", assertSucceeds(updateDoc(doc(b, "messages", rcpt.id), { undeliveredBy: arrayRemove(B) })));
+  await t("accusé : le destinataire ne peut pas s'ajouter à nouveau", assertFails(updateDoc(doc(b, "messages", rcpt.id), { undeliveredBy: [B] })));
+  await t("accusé : le destinataire marque comme lu et distribué en une fois", assertSucceeds(updateDoc(doc(b, "messages", rcpt.id), { unreadBy: arrayRemove(B), undeliveredBy: arrayRemove(B) })));
+  // Ancien message (sans undeliveredBy) : l'ouverture de la conversation fonctionne toujours
+  let ancien;
+  await t("accusé : ancien message sans undeliveredBy", assertSucceeds((async () => { ancien = await addDoc(collection(a, "messages"), { chatId: pair, participants: pairList, senderUid: A, text: "vieux message", unreadBy: [B], createdAt: serverTimestamp() }); })()));
+  await t("accusé : ancien message marqué lu (avec les deux champs)", assertSucceeds(updateDoc(doc(b, "messages", ancien.id), { unreadBy: arrayRemove(B), undeliveredBy: arrayRemove(B) })));
   await t("message : modifier le sien", assertSucceeds(updateDoc(doc(a, "messages", msg.id), { text: "salut !", isEdited: true })));
   await t("message : modifier celui de l'autre refusé", assertFails(updateDoc(doc(b, "messages", msg.id), { text: "pirate" })));
   await t("message : supprimer celui de l'autre refusé", assertFails(deleteDoc(doc(b, "messages", msg.id))));

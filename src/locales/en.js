@@ -804,6 +804,7 @@ export default {
           confirm: "Remove"
         },
         edited: "(edited)",
+        status: { sending: "Sending", sent: "Sent", delivered: "Delivered", read: "Read" },
         edit: "Edit",
         delete: "Delete",
         inputPlaceholder: "Write a message to {{name}}...",
@@ -1279,6 +1280,8 @@ export default {
           privacy: "Privacy",
           profileVisibility: "Profile visibility",
           profileVisibilityDesc: "Allow other students to find you through search.",
+          readReceipts: "Read receipts",
+          readReceiptsDesc: "Your study buddy sees when you have read their messages (purple ✓✓). If you turn this off, you won’	 see when they read yours either.",
           emailNotifs: "Email notifications",
           emailNotifsDesc: "New request, new message (at most one email per conversation every half hour), session reminders.",
           push: "Notifications on this device",

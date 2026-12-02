@@ -804,6 +804,7 @@ export default {
           confirm: "Retirer"
         },
         edited: "(modifié)",
+        status: { sending: "Envoi en cours", sent: "Envoyé", delivered: "Distribué", read: "Lu" },
         edit: "Modifier",
         delete: "Supprimer",
         inputPlaceholder: "Écrire un message à {{name}}...",
@@ -1279,6 +1280,8 @@ export default {
           privacy: "Confidentialité",
           profileVisibility: "Visibilité du profil",
           profileVisibilityDesc: "Permettre aux autres étudiants de te trouver dans la recherche.",
+          readReceipts: "Confirmations de lecture",
+          readReceiptsDesc: "Ton binôme voit quand tu as lu ses messages (✓✓ violet). Si tu les désactives, tu ne vois plus non plus quand il lit les tiens.",
           emailNotifs: "Notifications par e-mail",
           emailNotifsDesc: "Nouvelle demande, nouveau message (au plus un e-mail par conversation et par demi-heure), rappels de session.",
           push: "Notifications sur cet appareil",

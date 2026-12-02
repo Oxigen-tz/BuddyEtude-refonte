@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { isSafeFileUrl } from "@/lib/sessions";
 import { db, storage } from "../firebase/config";
-import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, updateDoc, deleteDoc, arrayRemove, orderBy, limit } from "firebase/firestore";
+import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, getDoc, updateDoc, deleteDoc, arrayRemove, orderBy, limit } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 import { useAuth } from "@/lib/AuthContext";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
@@ -13,7 +13,7 @@ import { createPageUrl } from "@/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Send, MessageSquare, Loader2, Paperclip, FileText, PenTool, X, Edit2, Trash2, Check, UserPlus, UserMinus, AlertTriangle, ArrowLeft, Video } from "lucide-react";
+import { Send, MessageSquare, Loader2, Paperclip, FileText, PenTool, X, Edit2, Trash2, Check, CheckCheck, Clock, UserPlus, UserMinus, AlertTriangle, ArrowLeft, Video } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation, Trans } from "react-i18next";
 
@@ -47,6 +47,27 @@ const PAGE_SIZE = 50;
 
 // Initiale sûre : ne plante pas si le nom est vide ou absent
 const getInitial = (name) => (name?.trim()?.[0] || "?").toUpperCase();
+
+// Accusé de réception d'un message envoyé, comme sur WhatsApp :
+// 🕓 en cours d'envoi · ✓ envoyé · ✓✓ distribué (l'appli du destinataire l'a reçu) · ✓✓ violet = lu.
+// Les anciens messages n'ont pas undeliveredBy : ✓ s'ils ne sont pas lus, ✓✓ lu sinon.
+// showRead = false (l'un des deux a désactivé les confirmations de lecture) : « lu » s'affiche comme « distribué ».
+function messageStatus(msg, recipientUid, showRead = true) {
+  if (msg._pending) return "sending";
+  const unread = (msg.unreadBy || []).includes(recipientUid);
+  const undelivered = Array.isArray(msg.undeliveredBy) ? msg.undeliveredBy.includes(recipientUid) : unread;
+  if (unread) return undelivered ? "sent" : "delivered";
+  return showRead ? "read" : "delivered";
+}
+const MessageTick = ({ status, t }) => {
+  const label = t(`messages.status.${status}`);
+  const Icon = status === "sending" ? Clock : status === "sent" ? Check : CheckCheck;
+  return (
+    <span role="img" aria-label={label} title={label} className={status === "read" ? "text-brand-600 dark:text-brand-300" : "text-gray-400 dark:text-gray-500"}>
+      <Icon className={status === "sending" ? "w-3 h-3" : "w-4 h-4"} strokeWidth={2.4} />
+    </span>
+  );
+};
 
 export default function Messages() {
   const { user } = useAuth();
@@ -102,6 +123,25 @@ export default function Messages() {
 
   const activeIsPending = activeChat?.isPending;
 
+  // Confirmations de lecture (Paramètres › Confidentialité) : si l'un des deux les a désactivées,
+  // personne ne voit « lu » dans cette conversation (comme sur WhatsApp). Activées par défaut.
+  const [myReceipts, setMyReceipts] = useState(true);
+  const [partnerReceipts, setPartnerReceipts] = useState(true);
+  useEffect(() => {
+    if (!user?.uid) return;
+    getDoc(doc(db, "users", user.uid))
+      .then((snap) => setMyReceipts(snap.data()?.read_receipts !== false))
+      .catch(() => {});
+  }, [user?.uid]);
+  useEffect(() => {
+    setPartnerReceipts(true);
+    if (!activeUid) return;
+    getDoc(doc(db, "users", activeUid))
+      .then((snap) => setPartnerReceipts(snap.data()?.read_receipts !== false))
+      .catch(() => {}); // profil masqué ou illisible : réglage par défaut
+  }, [activeUid]);
+  const showRead = myReceipts && partnerReceipts;
+
   // Nouvelle conversation : on repart des derniers messages
   useEffect(() => { setPageSize(PAGE_SIZE); }, [activeUid]);
 
@@ -123,23 +163,26 @@ export default function Messages() {
       orderBy("createdAt", "desc"),
       limit(pageSize)
     );
-    const unsub = onSnapshot(q, (snapshot) => {
+    // includeMetadataChanges : pour savoir quand un message envoyé a bien atteint le serveur (🕓 → ✓)
+    const unsub = onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
       // serverTimestamps "estimate" : un message qui vient d'être envoyé a un createdAt null
       // tant que le serveur n'a pas répondu, ce qui le faisait apparaître tout en haut du fil
-      const rawMessages = snapshot.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
+      const rawMessages = snapshot.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }), _pending: d.metadata.hasPendingWrites }));
       setMessages(rawMessages.reverse());
       setHasOlder(snapshot.size >= pageSize);
 
-      // Conversation ouverte = messages lus : on se retire de unreadBy
-      // (pastilles de la liste de contacts et du menu latéral)
+      // Conversation ouverte = messages lus (et donc distribués) : on se retire de unreadBy
+      // (pastilles de la liste de contacts et du menu latéral) et de undeliveredBy
       snapshot.docs
-        .filter((d) => (d.data().unreadBy || []).includes(user.uid))
+        .filter((d) => !d.metadata.hasPendingWrites && (d.data().unreadBy || []).includes(user.uid))
         .forEach((d) => {
-          updateDoc(d.ref, { unreadBy: arrayRemove(user.uid) })
+          updateDoc(d.ref, { unreadBy: arrayRemove(user.uid), undeliveredBy: arrayRemove(user.uid) })
             .catch((error) => console.warn("Message non marqué comme lu :", error));
         });
 
       // Défilement vers le bas, sauf quand on vient de charger des messages plus anciens
+      // (et pas quand seul l'accusé de réception d'un message change)
+      if (!snapshot.docChanges().some((c) => c.type === "added")) return;
       if (loadingOlderRef.current) {
         loadingOlderRef.current = false;
       } else {
@@ -252,6 +295,8 @@ export default function Messages() {
         participants: [user.uid, activeChat.uid].sort(),
         // Non lu par le destinataire jusqu'à ce qu'il ouvre la conversation
         unreadBy: [activeChat.uid],
+        // Pas encore arrivé sur l'appli du destinataire (accusé ✓ → ✓✓)
+        undeliveredBy: [activeChat.uid],
         createdAt: serverTimestamp(), fileUrl, fileType, fileName
       });
     } catch (error) {
@@ -508,7 +553,12 @@ export default function Messages() {
                           )}
                         </div>
                         {/* Heure d'envoi (aucune n'était affichée) */}
-                        {sentAt && <span className="text-[11px] text-gray-400 dark:text-gray-500 mt-1 px-1">{sentAt}</span>}
+                        {(sentAt || isMe) && (
+                          <span className="text-[11px] text-gray-400 dark:text-gray-500 mt-1 px-1 inline-flex items-center gap-1">
+                            {sentAt}
+                            {isMe && <MessageTick status={messageStatus(msg, activeChat.uid, showRead)} t={t} />}
+                          </span>
+                        )}
                         </div>
                       </div>
                     );
