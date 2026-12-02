@@ -1322,6 +1322,14 @@ export default {
         nextPage: "Page suivante",
         addPage: "Ajouter une page",
         exportNoBackground: "Le fond PDF n'a pas pu être inclus dans l'image : seuls les dessins sont exportés.",
+        import: {
+          button: "Importer (PDF, photo)",
+          office: "« {{name}} » : enregistre-le d'abord en PDF (Fichier › Enregistrer sous › PDF), puis importe le PDF.",
+          unsupported: "« {{name}} » : format non pris en charge. Importe un PDF ou une image (JPG, PNG…).",
+          imageTooBig: "« {{name}} » : image trop lourde (25 Mo maximum).",
+          unreadable: "« {{name}} » : cette image n'a pas pu être lue. Enregistre-la en JPG ou PNG et réessaie.",
+          error: "L'import n'a pas pu se terminer. Réessaie."
+        },
         pdf: {
           import: "Importer un PDF",
           progress: "Import {{done}}/{{total}}",

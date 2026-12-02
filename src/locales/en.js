@@ -1322,6 +1322,14 @@ export default {
         nextPage: "Next page",
         addPage: "Add a page",
         exportNoBackground: "The PDF background couldn't be included in the image: only the drawings are exported.",
+        import: {
+          button: "Import (PDF, photo)",
+          office: "“{{name}}”: save it as a PDF first (File › Save as › PDF), then import the PDF.",
+          unsupported: "“{{name}}”: unsupported format. Import a PDF or an image (JPG, PNG…).",
+          imageTooBig: "“{{name}}”: image too large (25 MB max).",
+          unreadable: "“{{name}}”: this image couldn't be read. Save it as JPG or PNG and try again.",
+          error: "The import couldn't finish. Please try again."
+        },
         pdf: {
           import: "Import a PDF",
           progress: "Importing {{done}}/{{total}}",

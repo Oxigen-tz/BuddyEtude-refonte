@@ -31,6 +31,7 @@ const MIN_DISTANCE = 2;      // en dessous, un point n'apporte rien et alourdit 
 const MAX_PAGES = 200;       // voir firestore.rules
 const MAX_PDF_PAGES = 20;    // pages importées par PDF
 const MAX_PDF_SIZE = 30 * 1024 * 1024;
+const MAX_IMAGE_SIZE = 25 * 1024 * 1024; // photo de téléphone en pleine résolution
 const PDF_RENDER_SCALE = 1.5; // fonds rendus en 1800 × 1200 pour rester nets
 
 // "ink" = l'encre par défaut : noire en thème clair, blanche en thème sombre (l'ancien tableau
@@ -380,56 +381,118 @@ export default function Whiteboard() {
     }
   };
 
-  // --- Import d'un PDF : chaque page devient une page du tableau, avec le PDF en fond
-  const importPdf = async (file) => {
-    if (!file) return;
-    if (file.type !== "application/pdf") { toast.error(t('whiteboard.pdf.notPdf')); return; }
-    if (file.size > MAX_PDF_SIZE) { toast.error(t('whiteboard.pdf.tooBig')); return; }
+  // --- Import de fichiers : chaque page d'un PDF, et chaque image (photo d'un exercice, capture…),
+  // devient une page du tableau avec le fichier en fond. Plusieurs fichiers d'un coup, dans l'ordre choisi.
+  const renderBackground = async (draw) => {
+    const width = CANVAS_WIDTH * PDF_RENDER_SCALE;
+    const height = CANVAS_HEIGHT * PDF_RENDER_SCALE;
+    const out = document.createElement("canvas");
+    out.width = width;
+    out.height = height;
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    await draw(ctx, width, height);
+    const blob = await new Promise((resolve) => out.toBlob(resolve, "image/jpeg", 0.85));
+    const fileRef = storageRef(storage, `chat_files/${user.uid}/wb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`);
+    await uploadBytes(fileRef, blob, { contentType: "image/jpeg" });
+    return getDownloadURL(fileRef);
+  };
+  // Image décodée par le navigateur (orientation de la photo respectée) ; null si le format n'est pas lisible
+  const decodeImage = async (file) => {
+    try {
+      return await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+        img.src = url;
+      });
+    }
+  };
+
+  const importFiles = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const isPdf = (file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    const isImage = (file) => file.type.startsWith("image/") || /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(file.name);
+    const isOffice = (file) => /\.(docx?|pptx?|xlsx?|odt|odp|ods|key|pages)$/i.test(file.name);
+    const accepted = [];
+    for (const file of files) {
+      if (isOffice(file)) { toast.error(t('whiteboard.import.office', { name: file.name })); continue; }
+      if (!isPdf(file) && !isImage(file)) { toast.error(t('whiteboard.import.unsupported', { name: file.name })); continue; }
+      if (isPdf(file) && file.size > MAX_PDF_SIZE) { toast.error(t('whiteboard.pdf.tooBig')); continue; }
+      if (isImage(file) && file.size > MAX_IMAGE_SIZE) { toast.error(t('whiteboard.import.imageTooBig', { name: file.name })); continue; }
+      accepted.push(file);
+    }
+    if (!accepted.length) { if (pdfInputRef.current) pdfInputRef.current.value = ""; return; }
     try {
       setImporting({ done: 0, total: 0 });
-      const [pdfjs, worker] = await Promise.all([
-        import("pdfjs-dist"),
-        import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
-      ]);
-      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-      const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-      // Tableau encore vierge : le PDF commence à la page 1, sinon il s'ajoute à la fin
+      // 1) on prépare chaque page à importer (les PDF sont ouverts pour connaître leur nombre de pages)
+      const jobs = [];
+      let truncated = false;
+      let pdfjs = null;
+      for (const file of accepted) {
+        if (isPdf(file)) {
+          if (!pdfjs) {
+            const [lib, worker] = await Promise.all([import("pdfjs-dist"), import("pdfjs-dist/build/pdf.worker.min.mjs?url")]);
+            lib.GlobalWorkerOptions.workerSrc = worker.default;
+            pdfjs = lib;
+          }
+          const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+          const n = Math.min(pdf.numPages, MAX_PDF_PAGES);
+          if (pdf.numPages > n) truncated = true;
+          for (let i = 1; i <= n; i++) jobs.push({ pdf, page: i });
+        } else {
+          jobs.push({ image: file });
+        }
+      }
+      // Tableau encore vierge : l'import commence à la page 1, sinon il s'ajoute à la fin
       const isBlank = pageCount === 1 && strokes.length === 0 && !backgrounds[0] && !legacyImage;
       const start = isBlank ? 0 : pageCount;
-      const total = Math.min(pdf.numPages, MAX_PDF_PAGES, MAX_PAGES - start);
+      const total = Math.min(jobs.length, MAX_PAGES - start);
+      if (jobs.length > total) truncated = true;
       setImporting({ done: 0, total });
 
-      const width = CANVAS_WIDTH * PDF_RENDER_SCALE;
-      const height = CANVAS_HEIGHT * PDF_RENDER_SCALE;
+      // 2) chaque page est rendue en image, envoyée, puis ajoutée au tableau
       const urls = {};
-      for (let i = 1; i <= total; i++) {
-        const pdfPage = await pdf.getPage(i);
-        const base = pdfPage.getViewport({ scale: 1 });
-        const scale = Math.min(width / base.width, height / base.height);
-        const viewport = pdfPage.getViewport({ scale });
-        const out = document.createElement("canvas");
-        out.width = width;
-        out.height = height;
-        const ctx = out.getContext("2d");
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, width, height);
-        ctx.translate((width - viewport.width) / 2, (height - viewport.height) / 2);
-        await pdfPage.render({ canvasContext: ctx, viewport }).promise;
-        const blob = await new Promise((resolve) => out.toBlob(resolve, "image/jpeg", 0.85));
-        const fileRef = storageRef(storage, `chat_files/${user.uid}/wb_${Date.now()}_${i}.jpg`);
-        await uploadBytes(fileRef, blob, { contentType: "image/jpeg" });
-        urls[start + i - 1] = await getDownloadURL(fileRef);
-        setImporting({ done: i, total });
+      let done = 0;
+      for (const job of jobs.slice(0, total)) {
+        let url = null;
+        if (job.pdf) {
+          const pdfPage = await job.pdf.getPage(job.page);
+          url = await renderBackground(async (ctx, width, height) => {
+            const base = pdfPage.getViewport({ scale: 1 });
+            const viewport = pdfPage.getViewport({ scale: Math.min(width / base.width, height / base.height) });
+            ctx.translate((width - viewport.width) / 2, (height - viewport.height) / 2);
+            await pdfPage.render({ canvasContext: ctx, viewport }).promise;
+          });
+        } else {
+          const img = await decodeImage(job.image);
+          if (!img) { toast.error(t('whiteboard.import.unreadable', { name: job.image.name })); continue; }
+          url = await renderBackground((ctx, width, height) => {
+            const w = img.width, h = img.height;
+            const k = Math.min(width / w, height / h);
+            ctx.drawImage(img, (width - w * k) / 2, (height - h * k) / 2, w * k, h * k);
+            img.close?.();
+          });
+        }
+        urls[start + done] = url;
+        done++;
+        setImporting({ done, total });
       }
+      if (!done) return;
       await setDoc(doc(db, "whiteboards", boardId), {
-        pageCount: Math.max(pageCount, start + total),
+        pageCount: Math.max(pageCount, start + done),
         backgrounds: urls,
       }, { merge: true });
       setPage(start);
-      toast.success(t(pdf.numPages > total ? 'whiteboard.pdf.truncated' : 'whiteboard.pdf.done', { count: total }));
+      toast.success(t(truncated ? 'whiteboard.pdf.truncated' : 'whiteboard.pdf.done', { count: done }));
     } catch (error) {
-      console.error("Import PDF :", error);
-      toast.error(t('whiteboard.pdf.error'));
+      console.error("Import :", error);
+      toast.error(t('whiteboard.import.error'));
     } finally {
       setImporting(null);
       if (pdfInputRef.current) pdfInputRef.current.value = "";
@@ -478,11 +541,11 @@ export default function Whiteboard() {
         </div>
 
         <div className="flex items-center gap-2">
-          <input ref={pdfInputRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => importPdf(e.target.files?.[0])} />
-          <Button onClick={() => pdfInputRef.current?.click()} disabled={Boolean(importing)} variant="outline" aria-label={t('whiteboard.pdf.import')} title={t('whiteboard.pdf.import')}
+          <input ref={pdfInputRef} type="file" multiple accept="application/pdf,image/*,.heic,.heif,.doc,.docx,.ppt,.pptx,.odt,.odp" className="hidden" onChange={(e) => importFiles(e.target.files)} />
+          <Button onClick={() => pdfInputRef.current?.click()} disabled={Boolean(importing)} variant="outline" aria-label={t('whiteboard.import.button')} title={t('whiteboard.import.button')}
             className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl">
             {importing ? <Loader2 className="w-4 h-4 sm:mr-2 animate-spin" /> : <FileUp className="w-4 h-4 sm:mr-2" />}
-            <span className="hidden sm:inline">{importing ? t('whiteboard.pdf.progress', { done: importing.done, total: importing.total || "…" }) : t('whiteboard.pdf.import')}</span>
+            <span className="hidden sm:inline">{importing ? t('whiteboard.pdf.progress', { done: importing.done, total: importing.total || "…" }) : t('whiteboard.import.button')}</span>
           </Button>
           <Button onClick={undoLastStroke} disabled={!canUndo} variant="outline" aria-label={t('whiteboard.undo')} title={t('whiteboard.undoTitle')}
             className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl disabled:opacity-40">
