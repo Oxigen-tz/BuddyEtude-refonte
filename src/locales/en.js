@@ -1305,6 +1305,8 @@ export default {
         title: "Whiteboard",
         undo: "Undo",
         undoTitle: "Undo last stroke (Ctrl+Z)",
+        redo: "Redo",
+        redoTitle: "Redo the undone stroke (Ctrl+Y)",
         export: "Export",
         customColor: "Custom color",
         colorLabel: "Color {{color}}",

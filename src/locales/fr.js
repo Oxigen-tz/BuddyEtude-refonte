@@ -1305,6 +1305,8 @@ export default {
         title: "Tableau blanc",
         undo: "Défaire",
         undoTitle: "Défaire le dernier trait (Ctrl+Z)",
+        redo: "Refaire",
+        redoTitle: "Refaire le trait défait (Ctrl+Y)",
         export: "Exporter",
         customColor: "Couleur personnalisée",
         colorLabel: "Couleur {{color}}",

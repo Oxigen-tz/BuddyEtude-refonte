@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { HexColorPicker } from "react-colorful";
 import { toast } from "sonner";
-import { X, Eraser, Pen, Trash2, Download, Circle, Palette, Plus, Undo2, Type, ChevronLeft, ChevronRight, FileUp, Loader2 } from "lucide-react";
+import { X, Eraser, Pen, Trash2, Download, Circle, Palette, Plus, Undo2, Redo2, Type, ChevronLeft, ChevronRight, FileUp, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/AuthContext";
 import { pairMembers } from "@/lib/pairs";
@@ -69,6 +69,9 @@ export default function Whiteboard() {
   const isFinalizingRef = useRef(false);
 
   const [strokes, setStrokes] = useState([]);
+  // Traits défaits (les miens), pour « Refaire » : gardés sur cet appareil le temps de la séance
+  const [redoStack, setRedoStack] = useState([]);
+  useEffect(() => { setRedoStack([]); }, [boardId]);
   const [page, setPage] = useState(0);
   const [pageCount, setPageCount] = useState(1);
   const [backgrounds, setBackgrounds] = useState({});      // { numéro de page: URL de l'image }
@@ -197,6 +200,8 @@ export default function Whiteboard() {
   };
 
   const commitStroke = async (stroke) => {
+    // Un nouveau trait : on ne peut plus « refaire » ce qui avait été défait (comme partout)
+    setRedoStack((stack) => (stack.length ? stack.filter((r) => r.page !== page) : stack));
     try {
       await addDoc(collection(db, "whiteboards", boardId, "strokes"), {
         ...stroke, page, uid: user.uid, createdAt: serverTimestamp(),
@@ -264,26 +269,49 @@ export default function Whiteboard() {
   const undoLastStroke = useCallback(async () => {
     const last = [...pageStrokes].reverse().find((s) => s.uid === user?.uid);
     if (!last) return;
+    const { id, ...data } = last;
     try {
-      await deleteDoc(doc(db, "whiteboards", boardId, "strokes", last.id));
+      await deleteDoc(doc(db, "whiteboards", boardId, "strokes", id));
+      // Gardé en mémoire (sur cet appareil) pour « Refaire »
+      setRedoStack((stack) => [...stack, { id, page: data.page || 0, data }]);
     } catch (error) {
       console.error(error);
       toast.error(t('whiteboard.saveError'));
     }
   }, [pageStrokes, user?.uid, boardId, t]);
 
+  // Refaire : remet le dernier trait défait de cette page, avec son identifiant et sa date d'origine
+  // (il reprend donc exactement sa place, au-dessus ou en dessous des traits du binôme)
+  const canRedo = redoStack.some((r) => r.page === page);
+  const redoLastStroke = useCallback(async () => {
+    const index = redoStack.map((r) => r.page).lastIndexOf(page);
+    if (index < 0) return;
+    const entry = redoStack[index];
+    setRedoStack((stack) => stack.filter((_, i) => i !== index));
+    try {
+      await setDoc(doc(db, "whiteboards", boardId, "strokes", entry.id), { ...entry.data, uid: user.uid, createdAt: entry.data.createdAt || serverTimestamp() });
+    } catch (error) {
+      console.error(error);
+      setRedoStack((stack) => [...stack, entry]);
+      toast.error(t('whiteboard.saveError'));
+    }
+  }, [redoStack, page, boardId, user?.uid, t]);
+
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-        const tag = e.target?.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA") return;
-        e.preventDefault();
-        undoLastStroke();
-      }
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      const isRedo = key === "y" || (key === "z" && e.shiftKey);
+      if (key !== "z" && !isRedo) return;
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      e.preventDefault();
+      if (isRedo) redoLastStroke();
+      else undoLastStroke();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [undoLastStroke]);
+  }, [undoLastStroke, redoLastStroke]);
 
   const clearBoard = async () => {
     if (!window.confirm(t(pageCount > 1 ? 'whiteboard.clearPageConfirm' : 'whiteboard.clearConfirm'))) return;
@@ -293,6 +321,8 @@ export default function Whiteboard() {
         pageStrokes.slice(i, i + 450).forEach((s) => batch.delete(doc(db, "whiteboards", boardId, "strokes", s.id)));
         await batch.commit();
       }
+      // Page effacée : rien à refaire dessus
+      setRedoStack((stack) => stack.filter((r) => r.page !== page));
       if (legacyImage && page === 0) await setDoc(doc(db, "whiteboards", boardId), { image: null }, { merge: true });
     } catch (error) {
       console.error("Erreur lors de l'effacement du tableau:", error);
@@ -457,6 +487,10 @@ export default function Whiteboard() {
           <Button onClick={undoLastStroke} disabled={!canUndo} variant="outline" aria-label={t('whiteboard.undo')} title={t('whiteboard.undoTitle')}
             className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl disabled:opacity-40">
             <Undo2 className="w-4 h-4 sm:mr-2" /> <span className="hidden sm:inline">{t('whiteboard.undo')}</span>
+          </Button>
+          <Button onClick={redoLastStroke} disabled={!canRedo} variant="outline" aria-label={t('whiteboard.redo')} title={t('whiteboard.redoTitle')}
+            className="border-gray-200 dark:border-ink-700 text-gray-700 dark:text-gray-300 rounded-xl disabled:opacity-40">
+            <Redo2 className="w-4 h-4 sm:mr-2" /> <span className="hidden sm:inline">{t('whiteboard.redo')}</span>
           </Button>
           <Button onClick={downloadBoard} variant="outline" aria-label={t('whiteboard.export')}
             className="border-indigo-200 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 rounded-xl">
