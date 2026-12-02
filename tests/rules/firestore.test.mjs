@@ -26,6 +26,14 @@ export async function firestoreTests(env, t) {
   await t("profil : écrire celui d'un autre refusé", assertFails(setDoc(doc(c, "users", A), { display_name: "pirate" }, { merge: true })));
   await t("profil : se déclarer « étudiant vérifié » soi-même refusé", assertFails(setDoc(doc(a, "users", A), { verified_domain: "univ-test.fr" }, { merge: true })));
   await t("profil : créer un profil déjà « vérifié » refusé", assertFails(setDoc(doc(c, "users", C), { display_name: "Eve", verified_domain: "x.fr" })));
+  // Établissement hors liste : validé par la modération seulement (school_checked)
+  await t("école : se déclarer « établissement validé » soi-même refusé", assertFails(setDoc(doc(a, "users", A), { school: "École X", school_source: "other", school_checked: true }, { merge: true })));
+  await t("école : saisir un établissement hors liste accepté", assertSucceeds(setDoc(doc(a, "users", A), { school: "École X", school_source: "other", school_checked: false, city: "Lyon" }, { merge: true })));
+  await t("école : la modération valide l'établissement", assertSucceeds(updateDoc(doc(admin, "users", A), { school_checked: true })));
+  await t("école : un autre champ modifiable sans perdre la validation", assertSucceeds(setDoc(doc(a, "users", A), { bio: "L2 maths", read_receipts: false }, { merge: true })));
+  await t("école : changer d'établissement en gardant la validation refusé", assertFails(setDoc(doc(a, "users", A), { school: "École Y" }, { merge: true })));
+  await t("école : changer d'établissement remet la validation à faux", assertSucceeds(setDoc(doc(a, "users", A), { school: "École Y", school_checked: false }, { merge: true })));
+  await t("école : créer un profil déjà « établissement validé » refusé", assertFails(setDoc(doc(c, "users", C), { display_name: "Eve", school_checked: true })));
   await t("profil : se débannir soi-même refusé", assertFails(setDoc(doc(banned, "users", BANNED), { banned: false }, { merge: true })));
   await t("profil : recherche (requête de l'app)", assertSucceeds(getDocs(query(collection(b, "users"), where("profile_complete", "==", true), where("profile_visible", "==", true), limit(300)))));
   await t("profil : recherche sans filtre de visibilité refusée", assertFails(getDocs(query(collection(b, "users"), where("profile_complete", "==", true)))));

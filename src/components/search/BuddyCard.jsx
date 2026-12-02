@@ -14,6 +14,7 @@ import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 import { useAuth } from "@/lib/AuthContext";
 import { useTranslation } from "react-i18next";
 import { blockUser } from "@/hooks/useBlocks";
+import { schoolUnverified } from "@/lib/school";
 
 const REPORT_REASON_VALUES = ["harassment", "spam", "fake", "inappropriate", "other"];
 
@@ -109,7 +110,7 @@ export default function BuddyCard({ profile, match, help = [], mode = "buddy", o
                   </span>
                 )}
                 {profile.school && (
-                  <span className="truncate max-w-[12rem]" title={profile.school}>{profile.school}</span>
+                  <span className="truncate max-w-[12rem]" title={profile.school}>{profile.school}{schoolUnverified(profile) && <span className="ml-1 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300" title={t('profileForm.schoolUnverifiedTitle')}>{t('profileForm.schoolUnverified')}</span>}</span>
                 )}
                 {profile.city && (
                   <span className="flex items-center gap-1">

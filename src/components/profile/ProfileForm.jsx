@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { X, Plus, Save, Loader2, MapPin, School, UserRound, BookOpen, Target, Clock, ShieldCheck, Sparkles, Monitor, Users, Sunrise, Sun, Moon, CalendarHeart } from "lucide-react";
 import { IconTile } from "@/components/settings/SettingsUI";
 import Autocomplete from "@/components/ui/Autocomplete";
-import { LEVEL_VALUES, POPULAR_SUBJECTS, suggestSubjects, suggestCities, suggestSchools } from "@/lib/catalog";
+import { LEVEL_VALUES, POPULAR_SUBJECTS, suggestSubjects, suggestCities, suggestSchools, isKnownCity, isKnownSchool } from "@/lib/catalog";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 
@@ -36,6 +36,15 @@ export default function ProfileForm({ profile, onSave, saving, bioLocked = false
     age_bracket: "", parental_consent: false,
   });
 
+  // Ville et établissement : choisis dans les listes officielles (geo.api.gouv.fr, Parcoursup).
+  // « Mon établissement n'est pas dans la liste » : nom libre, vérifié ensuite par la modération.
+  const [cityPicked, setCityPicked] = useState(false);
+  const [schoolPicked, setSchoolPicked] = useState(false);
+  const [schoolOther, setSchoolOther] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [missing, setMissing] = useState([]);
+  const missRing = (field) => (missing.includes(field) ? " ring-2 ring-red-500 border-red-500" : "");
+
   const [newSubjectName, setNewSubjectName] = useState("");
   const [newSubjectLevel, setNewSubjectLevel] = useState("intermediaire");
   const [newGoal, setNewGoal] = useState("");
@@ -53,6 +62,10 @@ export default function ProfileForm({ profile, onSave, saving, bioLocked = false
         goals: Array.isArray(profile.goals) ? profile.goals : [],
         availability: Array.isArray(profile.availability) ? profile.availability : [],
       });
+      setSchoolOther(profile.school_source === "other");
+      // Déjà vérifiés lors d'un enregistrement précédent : pas besoin de les rechoisir
+      setSchoolPicked(profile.school_source === "list");
+      setCityPicked(profile.city_source === "list");
     }
   }, [profile]);
 
@@ -92,16 +105,39 @@ export default function ProfileForm({ profile, onSave, saving, bioLocked = false
     setForm({ ...form, availability: updated });
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (checking) return;
 
     // 🛠️ CORRIGÉ : le formulaire marquait le profil "complet" même vide, d'où les profils sans
     // matière ni établissement visibles dans la recherche. Mêmes critères que Search.jsx.
     const hasName = Boolean(form.display_name?.trim());
     const hasSubjects = Array.isArray(form.subjects) && form.subjects.length > 0;
-    const hasContext = Boolean(form.level || form.school?.trim());
-    if (!hasName || !hasSubjects || !hasContext) {
-      toast.error(t('profileForm.validation.incomplete'));
+    const city = (form.city || "").trim();
+    const school = (form.school || "").trim();
+    // Tous les champs principaux sont obligatoires (la présentation et les objectifs restent libres)
+    const absent = [
+      !hasName && "name", !form.level && "level", !city && "city", (!school || (schoolOther && school.length < 3)) && "school", !hasSubjects && "subjects",
+    ].filter(Boolean);
+    setMissing(absent);
+    if (absent.length) {
+      toast.error(t('profileForm.validation.missing', { fields: absent.map((f) => t(`profileForm.validation.fields.${f}`)).join(", ") }));
+      return;
+    }
+    // Ville et établissement : doivent exister dans les listes officielles (sauf « autre établissement »)
+    setChecking(true);
+    const [cityOk, schoolOk] = await Promise.all([
+      cityPicked ? true : isKnownCity(city),
+      schoolOther || schoolPicked ? true : isKnownSchool(school),
+    ]).finally(() => setChecking(false));
+    if (cityOk === false) {
+      setMissing(["city"]);
+      toast.error(t('profileForm.validation.cityList'));
+      return;
+    }
+    if (schoolOk === false) {
+      setMissing(["school"]);
+      toast.error(t('profileForm.validation.schoolList'));
       return;
     }
     // Âge : en France, avant 15 ans, l'utilisation d'un service en ligne demande l'accord
@@ -115,7 +151,19 @@ export default function ProfileForm({ profile, onSave, saving, bioLocked = false
       return;
     }
 
-    onSave({ ...form, display_name: form.display_name.trim(), profile_complete: true });
+    const schoolChanged = school !== (profile?.school || "").trim() || (schoolOther ? "other" : "list") !== profile?.school_source;
+    onSave({
+      ...form,
+      display_name: form.display_name.trim(),
+      city,
+      school,
+      // null : le service de vérification ne répondait pas, on garde la valeur sans la marquer vérifiée
+      city_source: cityOk === true ? "list" : (profile?.city_source || null),
+      school_source: schoolOther ? "other" : schoolOk === true ? "list" : (profile?.school_source || null),
+      // Un établissement modifié doit être revalidé par la modération (school_checked)
+      ...(schoolChanged ? { school_checked: false } : {}),
+      profile_complete: true,
+    });
   };
 
   const getLevelLabel = (val) => t(`profileForm.subjectLevels.${val}`, val);
@@ -133,25 +181,32 @@ export default function ProfileForm({ profile, onSave, saving, bioLocked = false
           <div className="space-y-2">
             <Label htmlFor="profile-name">{t('profileForm.displayName')}</Label>
             <Input id="profile-name" value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })}
-              placeholder={t('profileForm.displayNamePlaceholder')} maxLength={40} className={fieldClass + fixRing("name")} />
+              placeholder={t('profileForm.displayNamePlaceholder')} maxLength={40} className={fieldClass + fixRing("name") + missRing("name")} />
             <FixHint field="name" />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="profile-city">{t('profileForm.city')}</Label>
+            <Label htmlFor="profile-city">{t('profileForm.city')} <span className="text-red-500">*</span></Label>
             <Autocomplete id="profile-city" ariaLabel={t('profileForm.city')} value={form.city}
-              onChange={(v) => setForm((f) => ({ ...f, city: v }))} fetchOptions={suggestCities}
-              placeholder={t('profileForm.cityPlaceholder')} maxLength={60} icon={MapPin} inputClassName={`${fieldClass} pl-11`} />
+              onChange={(v) => { setForm((f) => ({ ...f, city: v })); setCityPicked(false); }} onSelect={() => setCityPicked(true)} fetchOptions={suggestCities}
+              placeholder={t('profileForm.cityPlaceholder')} maxLength={60} icon={MapPin} inputClassName={`${fieldClass} pl-11${missRing("city")}`} />
+            <p className="text-xs text-gray-500 dark:text-gray-400">{t('profileForm.cityHint')}</p>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="profile-school">{t('profileForm.school')}</Label>
+            <Label htmlFor="profile-school">{t('profileForm.school')} <span className="text-red-500">*</span></Label>
             <Autocomplete id="profile-school" ariaLabel={t('profileForm.school')} value={form.school}
-              onChange={(v) => setForm((f) => ({ ...f, school: v }))} fetchOptions={suggestSchools}
-              placeholder={t('profileForm.schoolPlaceholder')} maxLength={120} icon={School} inputClassName={`${fieldClass} pl-11`} />
+              onChange={(v) => { setForm((f) => ({ ...f, school: v })); setSchoolPicked(false); }} onSelect={() => setSchoolPicked(true)}
+              fetchOptions={schoolOther ? undefined : suggestSchools}
+              placeholder={schoolOther ? t('profileForm.schoolOtherPlaceholder') : t('profileForm.schoolPlaceholder')} maxLength={120} icon={School} inputClassName={`${fieldClass} pl-11${missRing("school")}`} />
+            <label className="flex items-start gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer">
+              <input type="checkbox" checked={schoolOther} onChange={(e) => { setSchoolOther(e.target.checked); setSchoolPicked(false); }} className="mt-0.5 accent-brand-600" />
+              <span>{t('profileForm.schoolOther')}</span>
+            </label>
+            {schoolOther && <p className="text-xs text-amber-700 dark:text-amber-300">{t('profileForm.schoolOtherHint')}</p>}
           </div>
           <div className="space-y-2">
-            <Label>{t('profileForm.level')}</Label>
+            <Label>{t('profileForm.level')} <span className="text-red-500">*</span></Label>
             <Select value={form.level} onValueChange={(v) => setForm({ ...form, level: v })}>
-              <SelectTrigger aria-label={t('profileForm.level')} className={fieldClass}>
+              <SelectTrigger aria-label={t('profileForm.level')} className={fieldClass + missRing("level")}>
                 <SelectValue placeholder={t('profileForm.levelPlaceholder')} />
               </SelectTrigger>
               <SelectContent>
@@ -354,7 +409,7 @@ export default function ProfileForm({ profile, onSave, saving, bioLocked = false
       <div className="sticky bottom-[calc(80px+env(safe-area-inset-bottom,0px))] lg:bottom-4 z-20">
         <div className="flex items-center gap-3 rounded-2xl bg-white/90 dark:bg-ink-900/90 backdrop-blur-xl border border-gray-200/80 dark:border-ink-700 shadow-lift p-2.5 pl-4">
           <p className="hidden sm:block flex-1 text-sm text-gray-500 dark:text-gray-400">{t('profileUi.form.saveHint')}</p>
-          <Button type="submit" className="w-full sm:w-auto h-11 px-6 rounded-xl bg-gradient-to-r from-brand-600 to-purple-600 hover:from-brand-700 hover:to-purple-700 text-white font-semibold shadow-glow" disabled={saving}>
+          <Button type="submit" className="w-full sm:w-auto h-11 px-6 rounded-xl bg-gradient-to-r from-brand-600 to-purple-600 hover:from-brand-700 hover:to-purple-700 text-white font-semibold shadow-glow" disabled={saving || checking}>
             {saving ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : <Save className="w-5 h-5 mr-2" />}
             {t('profileForm.save')}
           </Button>

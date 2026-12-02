@@ -98,9 +98,14 @@ async function completeProfile(page, { level, subject }) {
   await page.getByRole("combobox", { name: "Niveau d'études" }).click();
   await page.getByRole("option", { name: level, exact: true }).click();
   await page.getByRole("button", { name: subject }).click();
+  // Ville et établissement obligatoires : « Paris » existe dans la liste des communes ;
+  // établissement « hors liste » pour ne pas dépendre de l'API Parcoursup pendant les tests
+  await page.locator("#profile-city").fill("Paris");
+  await page.getByText("Mon établissement n’est pas dans la liste").click();
+  await page.locator("#profile-school").fill("École de test BuddyEtude");
   await page.getByText("J'ai 15 ans ou plus").click();
   await page.getByRole("button", { name: /Enregistrer/ }).click();
-  await page.waitForURL(/Dashboard/, { timeout: 10000 });
+  await page.waitForURL(/Dashboard/, { timeout: 15000 });
 }
 
 const card = (page, name) => page.locator("div.group", { hasText: name });
@@ -281,7 +286,7 @@ async function scenario(browser) {
     const pdfPath = `${OUTPUT}/cours.pdf`;
     await maker.pdf({ path: pdfPath, format: "A4" });
     await maker.close();
-    await B.locator('input[type="file"][accept="application/pdf"]').setInputFiles(pdfPath);
+    await B.locator('input[type="file"][accept*="application/pdf"]').setInputFiles(pdfPath);
     await B.getByText(/2 pages importées/).waitFor({ timeout: 60000 });
     await B.getByText("3 / 4").waitFor();
     await B.locator("img[src*='wb_']").waitFor({ timeout: 15000 });
@@ -448,7 +453,8 @@ async function scenario(browser) {
     await A.goto(BASE + "/Dashboard");
     await A.reload();
     await A.locator("aside").getByRole("link", { name: "Modération" }).click({ timeout: 15000 });
-    await A.getByText(U.eve.name).waitFor({ timeout: 10000 });
+    // (Eve apparaît aussi dans la section Profils : établissement hors liste à vérifier)
+    await A.getByText(U.eve.name).first().waitFor({ timeout: 10000 });
     await A.getByRole("button", { name: "Bannir" }).first().click();
     await A.getByText(/est banni/).waitFor({ timeout: 10000 });
     await A.getByText("2", { exact: false }).first().waitFor(); // avis négatif (2 étoiles) listé

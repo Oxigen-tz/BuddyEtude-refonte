@@ -6,6 +6,14 @@ export default {
         desc: "The page \"{{page}}\" does not exist.",
         home: "Back to home"
       },
+      profileReminder: {
+        titleBoth: "Add your school and city to your profile",
+        titleSchool: "Add your school to your profile",
+        titleCity: "Add your city to your profile",
+        desc: "School and city are now required: without them, your profile no longer shows up in search. Your chats and study buddies stay the same.",
+        cta: "Complete my profile",
+        dismiss: "Hide this message"
+      },
       moderationNotice: {
         photo: "Moderators removed your profile photo (reason: {{reason}}). You can't add a new one for now.",
         bio: "Moderators removed your bio (reason: {{reason}}). You can't write a new one for now.",
@@ -44,6 +52,14 @@ export default {
           noBio: "No bio",
           showRestricted: "Lift the restriction first to make this profile visible.",
           fields: { name: "name", photo: "photo", bio: "bio" },
+          school: {
+            title: "School not in the list, to review",
+            validate: "Validate school",
+            validated: "School validated",
+            hint: "Check that it really exists (school website). Otherwise, use “Request a fix” with the reason “Other”.",
+            count_one: "{{count}} school to review",
+            count_other: "{{count}} schools to review"
+          },
           screening: {
             title: "Flagged by the word filter",
             count_one: "{{count}} profile flagged by the word filter, to review",
@@ -963,10 +979,16 @@ export default {
         displayNamePlaceholder: "E.g. Thomas D.",
         city: "City",
         cityPlaceholder: "E.g. Nantes, Paris...",
+        cityHint: "Pick your town from the list. It is used to suggest study buddies near you.",
         bio: "Bio",
         bioPlaceholder: "Introduce yourself in a few words...",
         school: "School",
         schoolPlaceholder: "E.g. CESI, University...",
+        schoolOther: "My school isn’t in the list",
+        schoolUnverified: "not verified",
+        schoolUnverifiedTitle: "School typed in by hand, not yet checked by the BuddyEtude team",
+        schoolOtherPlaceholder: "Full name of your school",
+        schoolOtherHint: "The BuddyEtude team will check it. Until then, your profile shows “school not verified”.",
         level: "Study level",
         levelPlaceholder: "Select",
         subjectPlaceholder: "E.g. Maths, Management...",
@@ -990,7 +1012,11 @@ export default {
         sessionsInPerson: "In-person sessions",
         save: "Save my profile",
         validation: {
-          incomplete: "Add a display name, at least one subject, and your study level or school."
+          incomplete: "Add a display name, at least one subject, and your study level or school.",
+          missing: "Still to fill in: {{fields}}.",
+          fields: { name: "display name", level: "study level", city: "city", school: "school", subjects: "at least one subject" },
+          cityList: "Pick your city from the list of towns.",
+          schoolList: "Pick your school from the list, or tick “My school isn’t in the list”."
         },
         mentor: "I help beginners",
         mentorDesc: "Students at “Beginner” or “Intermediate” level can ask you for help in your “Advanced” subjects.",

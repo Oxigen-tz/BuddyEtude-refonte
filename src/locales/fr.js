@@ -6,6 +6,14 @@ export default {
         desc: "La page « {{page}} » n'existe pas.",
         home: "Retour à l'accueil"
       },
+      profileReminder: {
+        titleBoth: "Ajoute ton établissement et ta ville à ton profil",
+        titleSchool: "Ajoute ton établissement à ton profil",
+        titleCity: "Ajoute ta ville à ton profil",
+        desc: "L’établissement et la ville sont maintenant obligatoires : sans eux, ton profil n’apparaît plus dans la recherche. Tes conversations et tes binômes ne changent pas.",
+        cta: "Compléter mon profil",
+        dismiss: "Masquer ce message"
+      },
       moderationNotice: {
         photo: "La modération a retiré ta photo de profil (motif : {{reason}}). Tu ne peux pas en remettre une pour le moment.",
         bio: "La modération a retiré ta présentation (motif : {{reason}}). Tu ne peux pas en écrire une nouvelle pour le moment.",
@@ -44,6 +52,14 @@ export default {
           noBio: "Pas de présentation",
           showRestricted: "Lève d'abord la restriction pour rendre ce profil visible.",
           fields: { name: "nom", photo: "photo", bio: "présentation" },
+          school: {
+            title: "Établissement hors liste, à vérifier",
+            validate: "Valider l'établissement",
+            validated: "Établissement validé",
+            hint: "Vérifie qu'il existe vraiment (site de l'école). Sinon, utilise « Faire corriger » avec le motif « Autre ».",
+            count_one: "{{count}} établissement à vérifier",
+            count_other: "{{count}} établissements à vérifier"
+          },
           screening: {
             title: "Repéré par le filtre de mots",
             count_one: "{{count}} profil repéré par le filtre de mots, à vérifier",
@@ -963,10 +979,16 @@ export default {
         displayNamePlaceholder: "Ex: Thomas D.",
         city: "Ville",
         cityPlaceholder: "Ex: Nantes, Paris...",
+        cityHint: "Choisis ta commune dans la liste. Elle sert à te proposer des binômes proches.",
         bio: "Bio",
         bioPlaceholder: "Présente-toi en quelques mots...",
         school: "Établissement",
         schoolPlaceholder: "Ex: CESI, Université...",
+        schoolOther: "Mon établissement n’est pas dans la liste",
+        schoolUnverified: "non vérifié",
+        schoolUnverifiedTitle: "Établissement saisi à la main, pas encore vérifié par l’équipe BuddyEtude",
+        schoolOtherPlaceholder: "Nom complet de ton établissement",
+        schoolOtherHint: "Il sera vérifié par l’équipe BuddyEtude. En attendant, ton profil indique « établissement non vérifié ».",
         level: "Niveau d'études",
         levelPlaceholder: "Sélectionne",
         subjectPlaceholder: "Ex: Mathématiques, Management...",
@@ -990,7 +1012,11 @@ export default {
         sessionsInPerson: "Sessions en présentiel",
         save: "Enregistrer mon profil",
         validation: {
-          incomplete: "Ajoute un nom affiché, au moins une matière, et ton niveau d'études ou ton établissement."
+          incomplete: "Ajoute un nom affiché, au moins une matière, et ton niveau d'études ou ton établissement.",
+          missing: "À compléter : {{fields}}.",
+          fields: { name: "nom affiché", level: "niveau d’études", city: "ville", school: "établissement", subjects: "au moins une matière" },
+          cityList: "Choisis ta ville dans la liste des communes.",
+          schoolList: "Choisis ton établissement dans la liste, ou coche « Mon établissement n’est pas dans la liste »."
         },
         mentor: "J'aide les débutants",
         mentorDesc: "Les étudiants « Débutant » ou « Intermédiaire » pourront te demander de l'aide dans tes matières « Avancé ».",

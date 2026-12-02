@@ -38,12 +38,12 @@ const TYPE_VALUES = ["all", "online", "inperson"];
 
 // Un profil n'apparaît dans la recherche que s'il est exploitable :
 // - au moins une matière,
-// - un niveau ou un établissement.
+// - un établissement et une ville (obligatoires depuis décembre 2026 ; les anciens profils
+//   incomplets sont invités à compléter par un bandeau, voir ProfileReminder).
 // Le flag profile_complete seul ne suffit pas : il peut être à true avec un profil quasi vide.
 const hasUsableProfile = (p) => {
   const hasSubjects = Array.isArray(p.subjects) && p.subjects.length > 0;
-  const hasContext = Boolean(p.level || p.school);
-  return hasSubjects && hasContext && p.banned !== true;
+  return hasSubjects && Boolean(p.school?.trim()) && Boolean(p.city?.trim()) && p.banned !== true;
 };
 
 export default function Search() {

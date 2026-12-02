@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { arrayUnion, collection, doc, getDocs, limit, query, updateDoc, writeBatch } from "firebase/firestore";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { Search, ImageOff, FileX, EyeOff, Eye, Lock, Unlock, Ban, Loader2, RotateCcw, PenLine, BadgeCheck, ScanSearch } from "lucide-react";
+import { Search, ImageOff, FileX, EyeOff, Eye, Lock, Unlock, Ban, Loader2, RotateCcw, PenLine, BadgeCheck, ScanSearch, School } from "lucide-react";
+import { schoolUnverified } from "@/lib/school";
 import { db } from "@/firebase/config";
 import { useAuth } from "@/lib/AuthContext";
 import { Button } from "@/components/ui/button";
@@ -44,13 +45,26 @@ export default function ProfileModeration({ focusUid }) {
     if (!profiles) return [];
     const q = search.trim().toLowerCase();
     const flagged = (p) => Boolean(screening[p.id] && !screening[p.id].reviewed);
+    const priority = (p) => (flagged(p) ? 2 : 0) + (schoolUnverified(p) ? 1 : 0);
     const list = q
       ? profiles.filter((p) => p.id === search.trim() || [p.display_name, p.full_name, p.school, p.city].some((v) => String(v || "").toLowerCase().includes(q)))
       : profiles.filter((p) => p.profile_complete || flagged(p));
-    // Profils repérés par le filtre de mots en premier
-    return [...list].sort((a, b) => Number(flagged(b)) - Number(flagged(a))).slice(0, 30);
+    // Profils repérés par le filtre de mots en premier, puis établissements à vérifier
+    return [...list].sort((a, b) => priority(b) - priority(a)).slice(0, 30);
   }, [profiles, search, screening]);
   const flaggedCount = Object.values(screening).filter((s) => !s.reviewed).length;
+  const schoolCount = (profiles || []).filter(schoolUnverified).length;
+
+  const validateSchool = async (p) => {
+    try {
+      await updateDoc(doc(db, "users", p.id), { school_checked: true });
+      setProfiles((all) => all.map((x) => (x.id === p.id ? { ...x, school_checked: true } : x)));
+      toast.success(t("admin.profiles.school.validated"));
+    } catch (error) {
+      console.error(error);
+      toast.error(t("admin.toast.error"));
+    }
+  };
 
   const dismissScreening = async (p) => {
     try {
@@ -141,6 +155,11 @@ export default function ProfileModeration({ focusUid }) {
     <section id="profile-moderation" className="mb-12 scroll-mt-6">
       <h2 className="text-lg font-bold text-gray-900 dark:text-white mb-1">{t("admin.profiles.title")}</h2>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">{t("admin.profiles.subtitle")}</p>
+      {schoolCount > 0 && (
+        <p className="mb-4 mr-2 inline-flex items-center gap-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200 text-sm font-semibold px-3 py-2">
+          <School className="w-4 h-4" /> {t("admin.profiles.school.count", { count: schoolCount })}
+        </p>
+      )}
       {flaggedCount > 0 && (
         <p className="mb-4 inline-flex items-center gap-2 rounded-xl bg-orange-50 dark:bg-orange-500/10 text-orange-800 dark:text-orange-200 text-sm font-semibold px-3 py-2">
           <ScanSearch className="w-4 h-4" /> {t("admin.profiles.screening.count", { count: flaggedCount })}
@@ -187,6 +206,19 @@ export default function ProfileModeration({ focusUid }) {
                     </p>
                   </div>
                 </div>
+
+                {schoolUnverified(p) && (
+                  <div className="mt-4 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 text-sm flex flex-wrap items-center gap-3">
+                    <p className="flex-1 min-w-[12rem] text-amber-900 dark:text-amber-100">
+                      <span className="font-semibold flex items-center gap-1.5"><School className="w-4 h-4" /> {t("admin.profiles.school.title")}</span>
+                      « {p.school} »{p.city ? ` · ${p.city}` : ""}
+                    </p>
+                    <button type="button" onClick={() => validateSchool(p)} className="rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3 py-2">
+                      {t("admin.profiles.school.validate")}
+                    </button>
+                    <span className="w-full text-xs text-amber-800/80 dark:text-amber-200/80">{t("admin.profiles.school.hint")}</span>
+                  </div>
+                )}
 
                 {screening[p.id] && !screening[p.id].reviewed && (
                   <div className="mt-4 rounded-xl border border-orange-200 dark:border-orange-500/30 bg-orange-50 dark:bg-orange-500/10 p-3 text-sm">

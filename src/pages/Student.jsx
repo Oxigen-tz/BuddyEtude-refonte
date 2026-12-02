@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import Reveal from "@/components/ui/reveal";
 import { ProfileBanner, Panel, SubjectsPanel, GoalsPanel, AvailabilityPanel, normalizeSubjects } from "@/components/profile/ProfileParts";
+import { schoolUnverified } from "@/lib/school";
 
 // Profil complet d'un autre étudiant : /Student?id=<uid>
 // Lecture autorisée par les règles si le profil est visible (ou si c'est le sien).
@@ -154,7 +155,7 @@ export default function Student() {
                 )}
               </h1>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-2 text-sm text-gray-600 dark:text-gray-300">
-                {profile.school && <span className="flex items-center gap-1.5 font-semibold text-brand-700 dark:text-brand-300"><GraduationCap className="w-4 h-4" /> {profile.school}</span>}
+                {profile.school && <span className="flex items-center gap-1.5 font-semibold text-brand-700 dark:text-brand-300"><GraduationCap className="w-4 h-4" /> {profile.school}{schoolUnverified(profile) && <span className="ml-1 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300" title={t('profileForm.schoolUnverifiedTitle')}>{t('profileForm.schoolUnverified')}</span>}</span>}
                 {profile.level && <span className="flex items-center gap-1.5"><BookOpen className="w-4 h-4 text-gray-400" /> {t(`buddyCard.levels.${profile.level}`, profile.level)}</span>}
                 {profile.city && <span className="flex items-center gap-1.5"><MapPin className="w-4 h-4 text-gray-400" /> {profile.city}</span>}
                 {profile.verified_domain && <span className="flex items-center gap-1.5 text-sky-600 dark:text-sky-400"><BadgeCheck className="w-4 h-4" /> @{profile.verified_domain}</span>}

@@ -101,6 +101,21 @@ export async function suggestCities(text) {
   return [...new Set(data.map((c) => c.nom))];
 }
 
+// La valeur existe-t-elle telle quelle dans la liste officielle ? (accents et majuscules ignorés)
+// Renvoie null si le service ne répond pas : on ne bloque alors pas l'étudiant.
+async function existsIn(fetcher, value) {
+  const v = strip(value || "");
+  if (!v) return false;
+  try {
+    const results = await fetcher(value);
+    return results.some((r) => strip(r) === v);
+  } catch {
+    return null;
+  }
+}
+export const isKnownCity = (name) => existsIn(suggestCities, name);
+export const isKnownSchool = (name) => existsIn(suggestSchools, name);
+
 // Établissements (API Parcoursup du ministère de l'Enseignement supérieur : universités, écoles,
 // IUT, lycées avec BTS ou prépa…) ; les mots tapés doivent tous apparaître dans le nom
 export async function suggestSchools(text) {
@@ -108,7 +123,7 @@ export async function suggestSchools(text) {
   if (!words.length) return [];
   const where = words.map((w) => `search(g_ea_lib_vx,"${w.replace(/"/g, "")}")`).join(" and ");
   const url = "https://data.enseignementsup-recherche.gouv.fr/api/explore/v2.1/catalog/datasets/fr-esr-parcoursup/records"
-    + `?select=g_ea_lib_vx&group_by=g_ea_lib_vx&limit=10&where=${encodeURIComponent(where)}`;
+    + `?select=g_ea_lib_vx&group_by=g_ea_lib_vx&limit=20&where=${encodeURIComponent(where)}`;
   const res = await fetch(url);
   if (!res.ok) return [];
   const data = await res.json();

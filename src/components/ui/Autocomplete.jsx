@@ -3,9 +3,10 @@ import { Input } from "@/components/ui/input";
 
 // Champ texte avec suggestions. fetchOptions(texte) peut être synchrone (liste locale) ou
 // asynchrone (API) ; les appels réseau partent 250 ms après la dernière frappe.
-// La saisie libre reste toujours possible.
+// La saisie libre reste toujours possible ; onSelect(option) signale qu'une suggestion a été choisie
+// (utile quand le champ doit correspondre à une liste officielle).
 export default function Autocomplete({
-  value, onChange, fetchOptions, placeholder, icon: Icon, id, ariaLabel, maxLength, inputClassName = "", minChars = 2,
+  value, onChange, onSelect, fetchOptions, placeholder, icon: Icon, id, ariaLabel, maxLength, inputClassName = "", minChars = 2,
 }) {
   const [suggestions, setSuggestions] = useState([]);
   const [isOpen, setIsOpen] = useState(false);
@@ -57,6 +58,7 @@ export default function Autocomplete({
     requestIdRef.current++; // ignore une réponse encore en vol
     clearTimeout(timerRef.current);
     onChange(option);
+    onSelect?.(option);
     setIsOpen(false);
     setSuggestions([]);
     setActive(-1);
