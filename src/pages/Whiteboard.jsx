@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useCallback, useMemo } from "react";
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { db, storage } from "../firebase/config";
@@ -12,7 +12,8 @@ import { HexColorPicker } from "react-colorful";
 import { toast } from "sonner";
 import {
   X, Eraser, Pen, Trash2, Download, Circle, Palette, Plus, Undo2, Redo2, Type, ChevronLeft, ChevronRight,
-  FileUp, FileMinus, Loader2, MousePointer2, PencilLine,
+  FileUp, FileMinus, Loader2, MousePointer2, PencilLine, Bold, Italic, Underline, AlignLeft, AlignCenter,
+  AlignRight, Highlighter, WrapText, Check, ChevronDown, AArrowDown, AArrowUp, Baseline,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/AuthContext";
@@ -42,7 +43,24 @@ const MAX_PDF_PAGES = 20;    // pages importées par PDF
 const MAX_PDF_SIZE = 30 * 1024 * 1024;
 const MAX_IMAGE_SIZE = 25 * 1024 * 1024; // photo de téléphone en pleine résolution
 const PDF_RENDER_SCALE = 1.5; // fonds rendus en 1800 × 1200 pour rester nets
-const FIELD_DEFAULTS = { fontSize: 24, color: "ink", width: 6 };
+// Valeur d'un champ absent (anciens éléments), pour pouvoir le « défaire »
+const FIELD_DEFAULTS = {
+  fontSize: 24, color: "ink", width: 6, fontFamily: "sans", bold: null, italic: false, underline: false,
+  align: "left", w: null, highlight: null,
+};
+// Mise en forme d'une zone de texte (comme dans un traitement de texte) : police, taille, gras,
+// italique, souligné, alignement, couleur, surlignage, largeur du cadre (retour à la ligne auto).
+const FONT_FAMILIES = {
+  sans: "Inter, ui-sans-serif, system-ui, sans-serif",
+  serif: "Georgia, 'Times New Roman', serif",
+  mono: "'Courier New', ui-monospace, monospace",
+  hand: "'Comic Sans MS', 'Segoe Print', 'Bradley Hand', 'Chalkboard SE', cursive",
+};
+const TEXT_SIZES = [12, 14, 16, 18, 20, 24, 28, 32, 36, 44, 54, 64, 80, 96];
+const HIGHLIGHTS = ["#fef08a", "#bbf7d0", "#bfdbfe", "#fbcfe8"];
+const ALIGNS = ["left", "center", "right"];
+const MIN_BOX = 40;           // largeur minimale d'un cadre de texte
+const REMEMBERED = ["fontFamily", "bold", "italic", "underline", "align", "highlight"]; // repris pour le texte suivant
 
 // "ink" = l'encre par défaut : noire en thème clair, blanche en thème sombre (l'ancien tableau
 // enregistrait du noir pur, invisible sur fond sombre)
@@ -52,17 +70,55 @@ const PRESET_COLORS = [INK, "#ef4444", "#3b82f6", "#22c55e", "#a855f7"];
 // --- Géométrie des éléments (en coordonnées du tableau, 1200 × 800)
 let measureCtx = null;
 const measure = () => (measureCtx ||= document.createElement("canvas").getContext("2d"));
-const fontOf = (size) => `600 ${size}px Inter, sans-serif`;
-const textWidth = (text, size) => {
+// Les anciens textes (sans champ « bold ») restent en demi-gras, comme avant
+const weightOf = (s) => (s.bold == null ? 600 : s.bold ? 700 : 400);
+const fontOf = (s) => `${s.italic ? "italic " : ""}${weightOf(s)} ${s.fontSize || 24}px ${FONT_FAMILIES[s.fontFamily] || FONT_FAMILIES.sans}`;
+const styleOf = (s) => ({
+  color: s.color || INK,
+  fontSize: s.fontSize || 24,
+  fontFamily: FONT_FAMILIES[s.fontFamily] ? s.fontFamily : "sans",
+  bold: s.bold ?? null,
+  italic: Boolean(s.italic),
+  underline: Boolean(s.underline),
+  align: ALIGNS.includes(s.align) ? s.align : "left",
+  w: s.w ?? null,
+  highlight: s.highlight ?? null,
+});
+// Retour à la ligne automatique dans un cadre de largeur fixe (mot par mot ; un mot trop long est coupé)
+function wrapParagraph(ctx, para, maxW) {
+  const out = [];
+  let line = "";
+  const fits = (text) => ctx.measureText(text).width <= maxW;
+  for (const token of para.split(/(\s+)/)) {
+    if (!token) continue;
+    if (fits(line + token)) { line += token; continue; }
+    if (/^\s+$/.test(token)) { out.push(line); line = ""; continue; }
+    if (line.trim()) { out.push(line.replace(/\s+$/, "")); line = ""; }
+    for (const ch of token) {
+      if (line && !fits(line + ch)) { out.push(line); line = ch; } else line += ch;
+    }
+  }
+  out.push(line.replace(/\s+$/, ""));
+  return out;
+}
+function layoutText(s) {
   const ctx = measure();
-  ctx.font = fontOf(size);
-  return Math.max(...String(text || "").split("\n").map((line) => ctx.measureText(line).width), 0);
-};
+  ctx.font = fontOf(s);
+  const size = s.fontSize || 24;
+  const maxW = s.w ? Math.max(MIN_BOX, s.w) : null;
+  const texts = [];
+  String(s.text || "").split("\n").forEach((para) => {
+    if (maxW) texts.push(...wrapParagraph(ctx, para, maxW));
+    else texts.push(para);
+  });
+  const lines = texts.map((text) => ({ text, w: ctx.measureText(text).width }));
+  const lineH = size * LINE_HEIGHT;
+  return { lines, size, lineH, width: maxW || Math.max(size / 2, ...lines.map((l) => l.w)), height: lines.length * lineH };
+}
 function boxOf(s) {
   if (s.tool === "text") {
-    const size = s.fontSize || 24;
-    const lines = String(s.text || "").split("\n").length;
-    return { x: s.x, y: s.y, w: Math.max(textWidth(s.text, size), size / 2), h: lines * size * LINE_HEIGHT };
+    const layout = layoutText(s);
+    return { x: s.x, y: s.y, w: layout.width, h: layout.height };
   }
   const pts = s.points || [];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -100,6 +156,36 @@ const translated = (s, dx, dy) => (s.tool === "text"
   ? { ...s, x: s.x + dx, y: s.y + dy }
   : { ...s, points: (s.points || []).map((v, i) => Math.round(v + (i % 2 ? dy : dx))) });
 
+const nextSize = (size, dir) => (dir > 0
+  ? TEXT_SIZES.find((v) => v > size) ?? TEXT_SIZES[TEXT_SIZES.length - 1]
+  : [...TEXT_SIZES].reverse().find((v) => v < size) ?? TEXT_SIZES[0]);
+
+// Bouton de la barre de mise en forme (ne prend pas le focus : la saisie en cours reste ouverte)
+function FmtButton({ active, onClick, label, wide, children }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} title={label} aria-pressed={active === undefined ? undefined : active}
+      className={`h-9 ${wide ? "px-2 gap-1" : "w-9"} inline-flex items-center justify-center rounded-lg shrink-0 transition-colors ${active ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/25 dark:text-indigo-200" : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-ink-800"}`}>
+      {children}
+    </button>
+  );
+}
+const FmtSep = () => <span aria-hidden="true" className="w-px h-6 bg-gray-200 dark:bg-ink-700 mx-0.5 shrink-0" />;
+function FmtMenu({ up, children }) {
+  return (
+    <div role="menu" className={`absolute left-0 z-10 ${up ? "bottom-full mb-1" : "top-full mt-1"} min-w-full max-h-64 overflow-auto rounded-xl bg-white dark:bg-ink-900 shadow-xl ring-1 ring-gray-200 dark:ring-ink-700 p-1`}>
+      {children}
+    </div>
+  );
+}
+function FmtItem({ active, onClick, style, children }) {
+  return (
+    <button type="button" role="menuitemradio" aria-checked={Boolean(active)} onClick={onClick} style={style}
+      className={`w-full text-left whitespace-nowrap px-3 py-1.5 rounded-lg text-sm ${active ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200 font-semibold" : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-ink-800"}`}>
+      {children}
+    </button>
+  );
+}
+
 export default function Whiteboard() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -131,7 +217,14 @@ export default function Whiteboard() {
   const [lineWidth, setLineWidth] = useState(BRUSH_SIZES[1]);
   const [isCustomColorOpen, setIsCustomColorOpen] = useState(false);
   // Saisie de texte : nouveau texte (editId null) ou modification d'un texte existant
-  const [textInput, setTextInput] = useState({ visible: false, x: 0, y: 0, text: "", editId: null });
+  // style : mise en forme de la zone en cours (voir styleOf)
+  const [textInput, setTextInput] = useState({ visible: false, x: 0, y: 0, text: "", editId: null, style: null });
+  // Mise en forme reprise pour le prochain texte (comme dans un traitement de texte)
+  const [textStyle, setTextStyle] = useState({ fontFamily: "sans", bold: false, italic: false, underline: false, align: "left", highlight: null });
+  const [textSize, setTextSize] = useState(24);
+  const [openMenu, setOpenMenu] = useState(null);         // menu ouvert de la barre de mise en forme
+  const [resizing, setResizing] = useState(null);          // { id, w } : cadre de texte en cours d'élargissement
+  const resizeRef = useRef(null);
   const textInputRef = useRef(null);
   const isFinalizingRef = useRef(false);
   const skipBlurRef = useRef(false);
@@ -232,12 +325,24 @@ export default function Whiteboard() {
   // --- Dessin
   const drawStroke = useCallback((ctx, s) => {
     if (s.tool === "text") {
-      const size = s.fontSize || 24;
+      const layout = layoutText(s);
+      const align = ALIGNS.includes(s.align) ? s.align : "left";
+      const offset = (lw) => (align === "center" ? (layout.width - lw) / 2 : align === "right" ? layout.width - lw : 0);
+      const lead = (layout.lineH - layout.size) / 2; // le texte est centré dans sa ligne, comme dans la zone de saisie
       ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = resolveColor(s.color);
-      ctx.font = fontOf(size);
+      if (s.highlight) {
+        ctx.fillStyle = s.highlight;
+        layout.lines.forEach((l, i) => { if (l.w) ctx.fillRect(s.x + offset(l.w) - 3, s.y + i * layout.lineH, l.w + 6, layout.lineH); });
+      }
+      // Encre sur un surlignage clair : toujours foncée (l'encre blanche du thème sombre serait illisible)
+      ctx.fillStyle = s.highlight && (s.color || INK) === INK ? "#09090b" : resolveColor(s.color || INK);
+      ctx.font = fontOf(s);
       ctx.textBaseline = "top";
-      String(s.text || "").split("\n").forEach((line, i) => ctx.fillText(line, s.x, s.y + i * size * LINE_HEIGHT));
+      layout.lines.forEach((l, i) => {
+        const lx = s.x + offset(l.w), ly = s.y + i * layout.lineH + lead;
+        ctx.fillText(l.text, lx, ly);
+        if (s.underline && l.w) ctx.fillRect(lx, ly + layout.size * 0.93, l.w, Math.max(1, layout.size / 14));
+      });
       return;
     }
     const pts = s.points || [];
@@ -274,12 +379,14 @@ export default function Whiteboard() {
     if (legacyImage && page === 0) ctx.drawImage(legacyImage, 0, 0);
     pageStrokes.forEach((s) => {
       if (s.id === editingId) return; // le texte en cours de modification est affiché dans la zone de saisie
-      drawStroke(ctx, moving && s.id === moving.id ? translated(s, moving.dx, moving.dy) : s);
+      let shown = moving && s.id === moving.id ? translated(s, moving.dx, moving.dy) : s;
+      if (resizing && s.id === resizing.id) shown = { ...shown, w: resizing.w };
+      drawStroke(ctx, shown);
     });
     // Le trait en cours est redessiné par-dessus : un trait du binôme reçu pendant qu'on dessine
     // ne l'efface plus
     if (drawingRef.current) drawStroke(ctx, drawingRef.current);
-  }, [pageStrokes, legacyImage, page, drawStroke, moving, editingId]);
+  }, [pageStrokes, legacyImage, page, drawStroke, moving, resizing, editingId]);
 
   useEffect(() => { redraw(); }, [redraw]);
 
@@ -387,14 +494,14 @@ export default function Whiteboard() {
   };
   const editText = (s) => {
     setSelectedId(null);
-    setColor(s.color || INK);
-    const sizeKey = Object.keys(FONT_SIZES).find((k) => FONT_SIZES[k] === (s.fontSize || 24));
-    if (sizeKey) setLineWidth(Number(sizeKey));
-    openTextEditor({ x: s.x, y: s.y, text: s.text || "", editId: s.id });
+    setOpenMenu(null);
+    openTextEditor({ x: s.x, y: s.y, text: s.text || "", editId: s.id, style: styleOf(s) });
   };
+  const newTextStyle = () => ({ ...textStyle, color, fontSize: textSize, w: null });
   const closeTextInput = () => {
     skipBlurRef.current = true;
-    setTextInput({ visible: false, x: 0, y: 0, text: "", editId: null });
+    setOpenMenu(null);
+    setTextInput({ visible: false, x: 0, y: 0, text: "", editId: null, style: null });
   };
 
   const finalizeText = () => {
@@ -402,21 +509,24 @@ export default function Whiteboard() {
     isFinalizingRef.current = true;
     try {
       const text = textInput.text.replace(/\s+$/, "").replace(/^\n+/, "").slice(0, MAX_TEXT);
-      const fontSize = FONT_SIZES[lineWidth] || 24;
+      const style = textInput.style || newTextStyle();
       if (textInput.editId) {
         const original = strokes.find((s) => s.id === textInput.editId);
         if (original) {
           if (!text.trim()) removeStroke(original);   // texte vidé : il est supprimé
           else {
+            const current = styleOf(original);
             const after = {};
             if (text !== original.text) after.text = text;
-            if (color !== (original.color || INK)) after.color = color;
-            if (fontSize !== (original.fontSize || 24)) after.fontSize = fontSize;
+            Object.keys(current).forEach((k) => { if (style[k] !== current[k]) after[k] = style[k]; });
             if (Object.keys(after).length) updateStroke(original, after);
           }
         }
       } else if (text.trim()) {
-        createStroke({ tool: "text", color, text, x: textInput.x, y: textInput.y, fontSize });
+        const fields = { ...style };
+        if (fields.w == null) delete fields.w;
+        if (fields.highlight == null) delete fields.highlight;
+        createStroke({ tool: "text", text, x: textInput.x, y: textInput.y, ...fields });
       }
     } finally {
       closeTextInput();
@@ -474,7 +584,7 @@ export default function Whiteboard() {
       }
       setMoving(null);
     } else if (g.kind === "newText") {
-      openTextEditor({ x: g.x, y: g.y, text: "", editId: null });
+      openTextEditor({ x: g.x, y: g.y, text: "", editId: null, style: newTextStyle() });
     }
   };
 
@@ -487,6 +597,7 @@ export default function Whiteboard() {
     pointerRef.current = e.pointerId;
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
     setIsCustomColorOpen(false);
+    setOpenMenu(null);
     const { x, y } = getPoint(e);
 
     // Un clic à côté d'une saisie en cours la valide, sans rien commencer d'autre
@@ -563,17 +674,76 @@ export default function Whiteboard() {
   const selected = selectedId ? pageStrokes.find((s) => s.id === selectedId) : null;
   useEffect(() => { if (selectedId && !selected) setSelectedId(null); }, [selectedId, selected]);
 
+  // Mise en forme du texte : s'applique à la zone en cours de saisie, sinon au texte sélectionné, sinon
+  // au prochain texte. Elle est aussi retenue pour les textes suivants.
+  const textContext = textInput.visible || selected?.tool === "text" || tool === "text";
+  const fmt = textInput.visible && textInput.style ? textInput.style
+    : selected?.tool === "text" ? styleOf(selected) : newTextStyle();
+  const applyTextStyle = (patch) => {
+    const remember = {};
+    REMEMBERED.forEach((k) => { if (k in patch) remember[k] = patch[k]; });
+    if (Object.keys(remember).length) setTextStyle((st) => ({ ...st, ...remember }));
+    if ("fontSize" in patch) setTextSize(patch.fontSize);
+    if ("color" in patch) setColor(patch.color);
+    if (textInput.visible) {
+      setTextInput((ti) => ({ ...ti, style: { ...(ti.style || newTextStyle()), ...patch } }));
+      return;
+    }
+    if (selected?.tool === "text") {
+      const current = styleOf(selected);
+      const after = {};
+      Object.keys(patch).forEach((k) => { if (patch[k] !== current[k]) after[k] = patch[k]; });
+      if (Object.keys(after).length) updateStroke(selected, after);
+    }
+  };
+  const toggle = (key) => applyTextStyle({ [key]: !(fmt[key] === true) });
+
   const pickColor = (c) => {
-    setColor(c);
     if (tool === "eraser") setTool("pen");
-    if (selected && !textInput.visible && c !== (selected.color || INK)) updateStroke(selected, { color: c });
+    if (textContext) { applyTextStyle({ color: c }); return; }
+    setColor(c);
+    if (selected && c !== (selected.color || INK)) updateStroke(selected, { color: c });
   };
   const pickSize = (size) => {
     setLineWidth(size);
-    if (!selected || textInput.visible) return;
-    if (selected.tool === "text" && FONT_SIZES[size] !== (selected.fontSize || 24)) updateStroke(selected, { fontSize: FONT_SIZES[size] });
-    else if (selected.tool !== "text" && size !== selected.width) updateStroke(selected, { width: size });
+    if (textContext) { applyTextStyle({ fontSize: FONT_SIZES[size] }); return; }
+    if (selected && size !== selected.width) updateStroke(selected, { width: size });
   };
+
+  // Largeur du cadre de texte : poignée à droite (zone en cours de saisie ou texte sélectionné)
+  const startResize = (e, kind) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    const source = kind === "edit"
+      ? { ...textInput.style, text: textInput.text || t('whiteboard.textPlaceholder'), x: textInput.x }
+      : selected;
+    resizeRef.current = { kind, id: kind === "edit" ? null : selected.id, startX: e.clientX, startW: source.w || layoutText(source).width, x: source.x, w: null };
+  };
+  const moveResize = (e) => {
+    const r = resizeRef.current;
+    if (!r) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const w = Math.round(Math.max(MIN_BOX, Math.min(CANVAS_WIDTH - r.x, r.startW + (e.clientX - r.startX) * (CANVAS_WIDTH / rect.width))));
+    r.w = w;
+    if (r.kind === "edit") setTextInput((ti) => ({ ...ti, style: { ...ti.style, w } }));
+    else setResizing({ id: r.id, w });
+  };
+  const endResize = () => {
+    const r = resizeRef.current;
+    resizeRef.current = null;
+    if (!r || r.kind === "edit") return;
+    const s = strokes.find((x) => x.id === r.id);
+    if (s && r.w && r.w !== s.w) updateStroke(s, { w: r.w });
+    setResizing(null);
+  };
+  const resizeHandle = (box, kind) => (
+    <div role="slider" aria-label={t('whiteboard.format.resize')} title={t('whiteboard.format.resize')} aria-valuenow={Math.round(box.w)}
+      onPointerDown={(e) => startResize(e, kind)} onPointerMove={moveResize} onPointerUp={endResize} onPointerCancel={endResize}
+      onMouseDown={(e) => e.preventDefault()}
+      className="absolute z-[45] w-3.5 h-8 ml-1 -translate-y-1/2 rounded-full bg-white border-2 border-indigo-500 shadow cursor-ew-resize touch-none"
+      style={{ left: `${(Math.min(box.x + box.w, CANVAS_WIDTH - 12) / CANVAS_WIDTH) * 100}%`, top: `${((box.y + box.h / 2) / CANVAS_HEIGHT) * 100}%` }} />
+  );
   const deleteSelected = () => {
     if (!selected) return;
     removeStroke(selected);
@@ -584,7 +754,12 @@ export default function Whiteboard() {
     const handleKeyDown = (e) => {
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
-      if (e.key === "Escape") { setSelectedId(null); return; }
+      if (e.key === "Escape") { setSelectedId(null); setOpenMenu(null); return; }
+      // Ctrl+B / I / U sur un texte sélectionné
+      if ((e.ctrlKey || e.metaKey) && selected?.tool === "text") {
+        const key = { b: "bold", i: "italic", u: "underline" }[e.key.toLowerCase()];
+        if (key) { e.preventDefault(); toggle(key); return; }
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && selected) { e.preventDefault(); deleteSelected(); return; }
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
@@ -596,6 +771,13 @@ export default function Whiteboard() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
+  });
+
+  // La zone de saisie grandit avec son contenu (au cas où le navigateur passe à la ligne un peu plus tôt)
+  useLayoutEffect(() => {
+    const el = textInputRef.current;
+    if (!el || !textInput.visible) return;
+    if (el.scrollHeight > el.clientHeight + 1) el.style.height = `${el.scrollHeight}px`;
   });
 
   const clearBoard = async () => {
@@ -832,18 +1014,27 @@ export default function Whiteboard() {
   if (!isValidBoard) return null;
 
   // Cadre de l'élément sélectionné (en % du tableau, pour suivre le redimensionnement)
-  const shownSelected = selected && selected.id !== editingId
+  let shownSelected = selected && selected.id !== editingId
     ? (moving && moving.id === selected.id ? translated(selected, moving.dx, moving.dy) : selected) : null;
+  if (shownSelected && resizing?.id === shownSelected.id) shownSelected = { ...shownSelected, w: resizing.w };
   const selBox = shownSelected ? boxOf(shownSelected) : null;
   const pct = (v, total) => `${(v / total) * 100}%`;
-  const fontSize = FONT_SIZES[lineWidth] || 24;
-  const inputWidth = Math.max(textWidth(textInput.text || t('whiteboard.textPlaceholder'), fontSize), fontSize * 4) + fontSize;
-  const inputLines = Math.max(1, textInput.text.split("\n").length);
-  // Taille affichée dans la barre : celle de l'élément sélectionné s'il y en a un
-  const activeSize = selected && !textInput.visible
-    ? (selected.tool === "text" ? Number(Object.keys(FONT_SIZES).find((k) => FONT_SIZES[k] === (selected.fontSize || 24))) : selected.width)
-    : lineWidth;
-  const activeColor = selected && !textInput.visible ? (selected.color || INK) : color;
+  // Zone de saisie : mise en page calculée comme celle du texte final
+  const editorStyle = textInput.visible ? (textInput.style || newTextStyle()) : null;
+  const editorLayout = editorStyle ? layoutText({ ...editorStyle, text: textInput.text || t('whiteboard.textPlaceholder') }) : null;
+  const editorBox = editorStyle ? { x: textInput.x, y: textInput.y, w: editorLayout.width, h: editorLayout.height } : null;
+  // Saisie en 16 px au moins (sinon l'iPhone zoome), ramenée à la bonne taille par la mise à l'échelle
+  const editorK = editorStyle ? Math.min(1, editorStyle.fontSize / 16) : 1;
+  // Taille et couleur affichées dans la barre : celles du texte (en cours, sélectionné ou prochain), sinon de l'élément sélectionné
+  const activeSize = textContext
+    ? Number(Object.keys(FONT_SIZES).find((k) => FONT_SIZES[k] === fmt.fontSize))
+    : selected ? selected.width : lineWidth;
+  const activeColor = textContext ? fmt.color : selected ? (selected.color || INK) : color;
+  // La barre de mise en forme passe en bas quand le texte est tout en haut du tableau (pour ne pas le cacher)
+  const fmtTargetY = editorBox ? editorBox.y : selected?.tool === "text" ? selected.y : CANVAS_HEIGHT;
+  const fmtAtBottom = fmtTargetY < 150;
+  const toggleMenu = (name) => setOpenMenu((m) => (m === name ? null : name));
+  const boxWidthNow = editorBox ? editorBox.w : selected?.tool === "text" ? layoutText(selected).width : 320;
   const sizeLabel = tool === "eraser" ? 'whiteboard.sizeEraser'
     : (tool === "text" || selected?.tool === "text") ? 'whiteboard.sizeText' : 'whiteboard.size';
   // Les boutons de la barre ne retirent pas le focus de la saisie : changer la couleur ou la taille
@@ -942,7 +1133,8 @@ export default function Whiteboard() {
             <>
               <div aria-hidden="true" className="absolute pointer-events-none rounded-md border-2 border-dashed border-indigo-500 z-30"
                 style={{ left: pct(selBox.x - 6, CANVAS_WIDTH), top: pct(selBox.y - 6, CANVAS_HEIGHT), width: pct(selBox.w + 12, CANVAS_WIDTH), height: pct(selBox.h + 12, CANVAS_HEIGHT) }} />
-              {!moving && (
+              {selected.tool === "text" && !moving && resizeHandle(selBox, "selection")}
+              {!moving && !resizing && (
                 <div className="absolute z-40 flex gap-1 rounded-xl bg-white dark:bg-ink-900 shadow-lg ring-1 ring-gray-200 dark:ring-ink-700 p-1 select-none"
                   style={{
                     ...(selBox.x + selBox.w / 2 > CANVAS_WIDTH / 2
@@ -963,52 +1155,165 @@ export default function Whiteboard() {
             </>
           )}
 
-          {/* Saisie : même police, même taille et même position que le texte une fois validé.
-              Taille réelle (≥ 16 px, pas de zoom sur iPhone) réduite à l'échelle du tableau. */}
-          {textInput.visible && (
-            <textarea
-              ref={textInputRef}
-              value={textInput.text}
-              maxLength={MAX_TEXT}
-              rows={inputLines}
-              wrap="off"
-              spellCheck
-              enterKeyHint="done"
-              onChange={(e) => setTextInput((ti) => ({ ...ti, text: e.target.value }))}
-              onBlur={() => { if (!skipBlurRef.current) finalizeText(); }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); finalizeText(); }
-                else if (e.key === "Escape") { e.preventDefault(); closeTextInput(); }
-              }}
-              placeholder={t('whiteboard.textPlaceholder')}
-              aria-label={t('whiteboard.tools.text')}
-              className="placeholder:text-gray-400"
-              style={{
-                position: "absolute",
-                left: pct(textInput.x, CANVAS_WIDTH),
-                top: pct(textInput.y, CANVAS_HEIGHT),
-                transform: `scale(${scale})`,
-                transformOrigin: "0 0",
-                width: `${inputWidth}px`,
-                height: `${inputLines * fontSize * LINE_HEIGHT}px`,
-                font: fontOf(fontSize),
-                lineHeight: LINE_HEIGHT,
-                color: resolveColor(color),
-                background: "transparent",
-                border: "none",
-                outline: `${Math.max(1.5, 2 / scale)}px dashed #6366f1`,
-                outlineOffset: `${Math.max(3, 5 / scale)}px`,
-                borderRadius: 2,
-                padding: 0,
-                margin: 0,
-                resize: "none",
-                overflow: "hidden",
-                whiteSpace: "pre",
-                zIndex: 50,
-              }}
-            />
+          {/* Saisie : même police, même mise en forme et même position que le texte une fois validé.
+              Taille réelle (≥ 16 px en général : pas de zoom sur iPhone) réduite à l'échelle du tableau.
+              Entrée = nouvelle ligne (comme dans un traitement de texte) ; clic à côté, Échap,
+              Ctrl+Entrée ou « Terminé » = valider. */}
+          {editorStyle && (
+            <>
+              <textarea
+                ref={textInputRef}
+                value={textInput.text}
+                maxLength={MAX_TEXT}
+                rows={1}
+                wrap={editorStyle.w ? "soft" : "off"}
+                spellCheck
+                enterKeyHint="enter"
+                onChange={(e) => setTextInput((ti) => ({ ...ti, text: e.target.value }))}
+                onBlur={() => { if (!skipBlurRef.current) finalizeText(); }}
+                onKeyDown={(e) => {
+                  if (e.ctrlKey || e.metaKey) {
+                    const key = { b: "bold", i: "italic", u: "underline" }[e.key.toLowerCase()];
+                    if (key) { e.preventDefault(); toggle(key); return; }
+                    if (e.key === "Enter") { e.preventDefault(); finalizeText(); return; }
+                  }
+                  if (e.key === "Escape") { e.preventDefault(); finalizeText(); }
+                }}
+                placeholder={t('whiteboard.textPlaceholder')}
+                aria-label={t('whiteboard.tools.text')}
+                className="placeholder:text-gray-400"
+                style={{
+                  position: "absolute",
+                  left: pct(textInput.x, CANVAS_WIDTH),
+                  top: pct(textInput.y, CANVAS_HEIGHT),
+                  transform: `scale(${scale * editorK})`,
+                  transformOrigin: "0 0",
+                  width: `${(editorStyle.w || editorLayout.width + editorStyle.fontSize * 0.6) / editorK}px`,
+                  height: `${editorLayout.height / editorK}px`,
+                  font: fontOf({ ...editorStyle, fontSize: editorStyle.fontSize / editorK }),
+                  lineHeight: LINE_HEIGHT,
+                  textAlign: editorStyle.align,
+                  textDecoration: editorStyle.underline ? "underline" : "none",
+                  color: editorStyle.highlight && editorStyle.color === INK ? "#09090b" : resolveColor(editorStyle.color),
+                  background: editorStyle.highlight || "transparent",
+                  border: "none",
+                  outline: `${2 / (scale * editorK)}px dashed #6366f1`,
+                  outlineOffset: `${4 / (scale * editorK)}px`,
+                  borderRadius: 2,
+                  padding: 0,
+                  margin: 0,
+                  resize: "none",
+                  overflow: "hidden",
+                  whiteSpace: editorStyle.w ? "pre-wrap" : "pre",
+                  overflowWrap: editorStyle.w ? "anywhere" : "normal",
+                  zIndex: 50,
+                }}
+              />
+              {resizeHandle(editorBox, "edit")}
+            </>
           )}
         </div>
+
+        {/* BARRE DE MISE EN FORME DU TEXTE : visible pendant la saisie, sur un texte sélectionné, ou
+            avec l'outil Texte (elle règle alors le prochain texte). Ses boutons ne retirent pas le
+            focus de la saisie. */}
+        {textContext && (
+          <div role="toolbar" aria-label={t('whiteboard.format.label')}
+            onPointerDown={keepFocus} onMouseDown={keepFocus}
+            className={`absolute left-1/2 -translate-x-1/2 z-[60] ${fmtAtBottom ? "bottom-40 sm:bottom-24 md:bottom-28" : "top-1"} w-max max-w-[calc(100%-1rem)] bg-white/95 dark:bg-ink-900/95 backdrop-blur-xl shadow-xl border border-gray-200 dark:border-ink-700 rounded-2xl p-1 flex flex-wrap items-center justify-center gap-0.5 select-none touch-manipulation`}>
+            <div className="relative">
+              <FmtButton wide onClick={() => toggleMenu("font")} label={t('whiteboard.format.font')}>
+                <span className="text-sm w-24 sm:w-28 truncate text-left" style={{ fontFamily: FONT_FAMILIES[fmt.fontFamily] }}>{t(`whiteboard.format.fonts.${fmt.fontFamily}`)}</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+              </FmtButton>
+              {openMenu === "font" && (
+                <FmtMenu up={fmtAtBottom}>
+                  {Object.keys(FONT_FAMILIES).map((f) => (
+                    <FmtItem key={f} active={fmt.fontFamily === f} style={{ fontFamily: FONT_FAMILIES[f] }} onClick={() => { applyTextStyle({ fontFamily: f }); setOpenMenu(null); }}>
+                      {t(`whiteboard.format.fonts.${f}`)}
+                    </FmtItem>
+                  ))}
+                </FmtMenu>
+              )}
+            </div>
+            <FmtButton onClick={() => applyTextStyle({ fontSize: nextSize(fmt.fontSize, -1) })} label={t('whiteboard.format.smaller')}><AArrowDown className="w-4 h-4" /></FmtButton>
+            <div className="relative">
+              <FmtButton wide onClick={() => toggleMenu("size")} label={t('whiteboard.format.size')}>
+                <span className="text-sm tabular-nums w-6 text-center">{fmt.fontSize}</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+              </FmtButton>
+              {openMenu === "size" && (
+                <FmtMenu up={fmtAtBottom}>
+                  {TEXT_SIZES.map((size) => (
+                    <FmtItem key={size} active={fmt.fontSize === size} onClick={() => { applyTextStyle({ fontSize: size }); setOpenMenu(null); }}>{size}</FmtItem>
+                  ))}
+                </FmtMenu>
+              )}
+            </div>
+            <FmtButton onClick={() => applyTextStyle({ fontSize: nextSize(fmt.fontSize, 1) })} label={t('whiteboard.format.bigger')}><AArrowUp className="w-4 h-4" /></FmtButton>
+            <FmtSep />
+            <FmtButton active={fmt.bold === true} onClick={() => toggle("bold")} label={t('whiteboard.format.bold')}><Bold className="w-4 h-4" /></FmtButton>
+            <FmtButton active={fmt.italic} onClick={() => toggle("italic")} label={t('whiteboard.format.italic')}><Italic className="w-4 h-4" /></FmtButton>
+            <FmtButton active={fmt.underline} onClick={() => toggle("underline")} label={t('whiteboard.format.underline')}><Underline className="w-4 h-4" /></FmtButton>
+            <FmtSep />
+            {[["left", AlignLeft], ["center", AlignCenter], ["right", AlignRight]].map(([a, Icon]) => (
+              <FmtButton key={a} active={fmt.align === a} onClick={() => applyTextStyle({ align: a })} label={t(`whiteboard.format.align.${a}`)}><Icon className="w-4 h-4" /></FmtButton>
+            ))}
+            <FmtSep />
+            <div className="relative">
+              <FmtButton onClick={() => toggleMenu("color")} label={t('whiteboard.format.color')}>
+                <span className="flex flex-col items-center leading-none">
+                  <Baseline className="w-4 h-4" />
+                  <span className="mt-0.5 w-4 h-1 rounded-full" style={{ backgroundColor: resolveColor(fmt.color), boxShadow: "inset 0 0 0 1px rgba(127,127,127,.4)" }} />
+                </span>
+              </FmtButton>
+              {openMenu === "color" && (
+                <FmtMenu up={fmtAtBottom}>
+                  <div className="grid grid-cols-5 gap-1.5 p-1.5 w-max">
+                    {[...PRESET_COLORS, ...savedColors].map((c) => (
+                      <button key={c} type="button" onClick={() => { applyTextStyle({ color: c }); setOpenMenu(null); }}
+                        aria-label={t('whiteboard.colorLabel', { color: c === INK ? t('whiteboard.ink') : c })}
+                        className={`w-7 h-7 rounded-full border-2 ${fmt.color === c ? "border-indigo-500" : "border-transparent"}`}
+                        style={{ backgroundColor: resolveColor(c), boxShadow: "inset 0 0 0 1px rgba(127,127,127,.4)" }} />
+                    ))}
+                  </div>
+                </FmtMenu>
+              )}
+            </div>
+            <div className="relative">
+              <FmtButton active={Boolean(fmt.highlight)} onClick={() => toggleMenu("highlight")} label={t('whiteboard.format.highlight')}>
+                <span className="flex flex-col items-center leading-none">
+                  <Highlighter className="w-4 h-4" />
+                  <span className="mt-0.5 w-4 h-1 rounded-full" style={{ backgroundColor: fmt.highlight || "transparent", boxShadow: "inset 0 0 0 1px rgba(127,127,127,.4)" }} />
+                </span>
+              </FmtButton>
+              {openMenu === "highlight" && (
+                <FmtMenu up={fmtAtBottom}>
+                  <div className="flex items-center gap-1.5 p-1.5 w-max">
+                    <button type="button" onClick={() => { applyTextStyle({ highlight: null }); setOpenMenu(null); }} aria-label={t('whiteboard.format.noHighlight')} title={t('whiteboard.format.noHighlight')}
+                      className={`w-7 h-7 rounded-full border-2 flex items-center justify-center text-gray-500 ${!fmt.highlight ? "border-indigo-500" : "border-gray-200 dark:border-ink-700"}`}>
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                    {HIGHLIGHTS.map((c) => (
+                      <button key={c} type="button" onClick={() => { applyTextStyle({ highlight: c }); setOpenMenu(null); }} aria-label={t('whiteboard.format.highlightColor', { color: c })}
+                        className={`w-7 h-7 rounded-full border-2 ${fmt.highlight === c ? "border-indigo-500" : "border-transparent"}`} style={{ backgroundColor: c }} />
+                    ))}
+                  </div>
+                </FmtMenu>
+              )}
+            </div>
+            <FmtSep />
+            <FmtButton active={Boolean(fmt.w)} onClick={() => applyTextStyle({ w: fmt.w ? null : Math.round(Math.max(MIN_BOX, boxWidthNow)) })}
+              label={t(fmt.w ? 'whiteboard.format.autoWidth' : 'whiteboard.format.fixedWidth')}>
+              <WrapText className="w-4 h-4" />
+            </FmtButton>
+            {textInput.visible && (
+              <FmtButton wide onClick={finalizeText} label={t('whiteboard.format.done')}>
+                <Check className="w-4 h-4 text-indigo-600 dark:text-indigo-300" /><span className="text-sm font-semibold hidden sm:inline">{t('whiteboard.format.done')}</span>
+              </FmtButton>
+            )}
+          </div>
+        )}
 
         {isCustomColorOpen && (
           <div onMouseDown={(e) => { if (e.target.tagName !== "INPUT") keepFocus(e); }}
@@ -1020,7 +1325,7 @@ export default function Whiteboard() {
               </button>
             </div>
             <div className="custom-picker">
-              <HexColorPicker color={resolveColor(activeColor)} onChange={(c) => { setColor(c); if (tool === "eraser") setTool("pen"); }} />
+              <HexColorPicker color={resolveColor(activeColor)} onChange={(c) => { setColor(c); if (tool === "eraser") setTool("pen"); if (textInput.visible) applyTextStyle({ color: c }); }} />
             </div>
             <div className="flex items-center gap-2 mt-1">
               <div className="flex-1 flex items-center gap-2 bg-gray-50 dark:bg-ink-950 border border-gray-200 dark:border-ink-700 p-1.5 rounded-xl">
@@ -1080,7 +1385,7 @@ export default function Whiteboard() {
         <div className="flex items-center gap-0.5 shrink-0 bg-gray-100/50 dark:bg-ink-950/50 p-1 rounded-xl" role="group" aria-label={t('whiteboard.size')}>
           <span className="hidden md:block px-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{t(sizeLabel)}</span>
           {BRUSH_SIZES.map((size, index) => {
-            const isText = tool === "text" || (selected?.tool === "text" && !textInput.visible && tool === "select");
+            const isText = textContext;
             return (
               <button key={size} aria-label={t('whiteboard.brushSize', { size: index + 1 })} title={t('whiteboard.brushSize', { size: index + 1 })} aria-pressed={activeSize === size} onClick={() => pickSize(size)}
                 className={`w-8 h-8 md:w-10 md:h-10 flex items-center justify-center rounded-lg transition-all ${activeSize === size ? "bg-white dark:bg-ink-800 ring-2 ring-indigo-500 shadow-md" : "hover:bg-white dark:hover:bg-ink-800"}`}>
