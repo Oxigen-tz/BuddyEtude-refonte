@@ -81,13 +81,12 @@ await t("e-mail : demande acceptée", async () => {
   await waitForMails((f) => to(f) === "alice@test.com" && /accepté/.test(subject(f)), 1, "acceptation");
 });
 
-await t("e-mail : nouveau message, un seul pour deux messages rapprochés", async () => {
+await t("message : aucun e-mail (notification push seulement)", async () => {
   await write(`messages/m1`, { chatId: pair, participants: [A, B].sort(), senderUid: A, text: "Salut !", unreadBy: [B], createdAt: new Date() });
-  await waitForMails((f) => to(f) === "bob@test.com" && /Nouveau message/.test(subject(f)), 1, "message");
   await write(`messages/m2`, { chatId: pair, participants: [A, B].sort(), senderUid: A, text: "Tu es là ?", unreadBy: [B], createdAt: new Date() });
-  await sleep(4000);
-  const n = (await list("mail")).filter((d) => to(d.fields) === "bob@test.com" && /Nouveau message/.test(subject(d.fields))).length;
-  if (n !== 1) throw new Error(`${n} e-mails au lieu d'un seul`);
+  await sleep(5000);
+  const n = (await list("mail")).filter((d) => to(d.fields) === "bob@test.com" && /message/i.test(subject(d.fields))).length;
+  if (n !== 0) throw new Error(`${n} e-mail(s) envoyé(s) pour des messages`);
 });
 
 await t("e-mail : désactivé dans les préférences → aucun envoi", async () => {

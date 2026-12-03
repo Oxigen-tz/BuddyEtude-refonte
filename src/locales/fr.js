@@ -271,7 +271,7 @@ export default {
             title: "3. Pourquoi et sur quelle base",
             items: [
               { label: "Faire fonctionner le service", text: "(compte, recherche de binômes, messagerie, sessions, tableau blanc) : exécution des conditions d'utilisation que vous acceptez en créant un compte." },
-              { label: "Notifications", text: "(e-mails : nouvelle demande, nouveau message, session, rappels, résumé du lundi des nouveaux inscrits compatibles ; notifications push si vous les activez) : exécution du service. Chacune se désactive à tout moment dans Paramètres → Préférences." },
+              { label: "Notifications", text: "(e-mails : nouvelle demande, session, rappels, résumé du lundi des nouveaux inscrits compatibles ; notifications push si vous les activez) : exécution du service. Chacune se désactive à tout moment dans Paramètres → Préférences." },
               { label: "Sécurité et modération", text: "(signalements, bannissement, protection contre les abus, suivi des erreurs) : intérêt légitime à proposer un service sûr et fiable." },
               { label: "Statistiques internes", text: "(nombre d'inscrits, de binômes, de sessions) : intérêt légitime ; ce sont des comptages globaux, sans profilage ni publicité." }
             ]
@@ -1309,7 +1309,7 @@ export default {
           readReceipts: "Confirmations de lecture",
           readReceiptsDesc: "Ton binôme voit quand tu as lu ses messages (✓✓ violet). Si tu les désactives, tu ne vois plus non plus quand il lit les tiens.",
           emailNotifs: "Notifications par e-mail",
-          emailNotifsDesc: "Nouvelle demande, nouveau message (au plus un e-mail par conversation et par demi-heure), rappels de session.",
+          emailNotifsDesc: "Nouvelle demande, demande acceptée, nouvelle session et rappels. Les messages ne sont pas envoyés par e-mail (active les notifications pour être prévenu).",
           push: "Notifications sur cet appareil",
           pushDesc: "Nouveaux messages, demandes et rappels de session, même quand BuddyEtude est fermé.",
           pushDenied: "Les notifications sont bloquées dans ton navigateur : autorise-les dans les réglages du site.",
@@ -1341,6 +1341,26 @@ export default {
         saveColor: "Enregistrer cette couleur",
         ink: "Encre (noir / blanc selon le thème)",
         textPlaceholder: "Écris ici…",
+        format: {
+          label: "Mise en forme du texte",
+          font: "Police",
+          fonts: { sans: "Moderne", serif: "Classique", mono: "Machine à écrire", hand: "Manuscrite" },
+          size: "Taille du texte",
+          smaller: "Réduire le texte",
+          bigger: "Agrandir le texte",
+          bold: "Gras (Ctrl+B)",
+          italic: "Italique (Ctrl+I)",
+          underline: "Souligné (Ctrl+U)",
+          align: { left: "Aligner à gauche", center: "Centrer", right: "Aligner à droite" },
+          color: "Couleur du texte",
+          highlight: "Surligner",
+          highlightColor: "Surligner en {{color}}",
+          noHighlight: "Sans surlignage",
+          fixedWidth: "Cadre de largeur fixe (retour à la ligne automatique)",
+          autoWidth: "Largeur automatique (une ligne par paragraphe)",
+          resize: "Faire glisser pour changer la largeur du cadre",
+          done: "Terminé"
+        },
         selection: {
           edit: "Modifier",
           delete: "Supprimer"
@@ -1383,7 +1403,7 @@ export default {
           selectHint: "Sélection : clique sur un texte ou un dessin pour le déplacer, changer sa couleur ou sa taille, le modifier ou le supprimer",
           pen: "Stylo",
           text: "Texte",
-          textHint: "Texte : clique pour écrire, clique sur un texte pour le modifier, fais-le glisser pour le déplacer (Maj+Entrée : nouvelle ligne)",
+          textHint: "Texte : clique pour écrire, clique sur un texte pour le modifier, fais-le glisser pour le déplacer. Entrée : nouvelle ligne ; clique à côté ou Échap pour terminer",
           eraser: "Gomme",
           clearAll: "Effacer tout le tableau",
           clearPage: "Effacer la page"

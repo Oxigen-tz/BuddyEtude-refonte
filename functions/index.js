@@ -50,7 +50,6 @@ const SMTP_PASSWORD = defineSecret("SMTP_PASSWORD");
 // Appels vidéo (Daily.co) : firebase functions:secrets:set DAILY_API_KEY
 const DAILY_API_KEY = defineSecret("DAILY_API_KEY");
 
-const MESSAGE_EMAIL_COOLDOWN_MS = 30 * 60 * 1000; // au plus un e-mail par conversation / 30 min
 
 // ------------------------------------------------------------------ Outils
 
@@ -177,10 +176,11 @@ exports.onRequestAccepted = onDocumentUpdated("requests/{pairId}", async (event)
 
 // ------------------------------------------------------------------ Messages
 
+// Nouveau message : notification push seulement (plus d'e-mail à chaque message : trop d'e-mails ;
+// le badge et la push suffisent, les e-mails restent pour les demandes, sessions et rappels)
 exports.onMessageCreated = onDocumentCreated("messages/{messageId}", async (event) => {
   const m = event.data?.data();
   if (!m) return;
-  const now = Date.now();
   const senderName = await db.doc(`users/${m.senderUid}`).get().then((s) => s.get("display_name")).catch(() => null);
 
   for (const uid of m.unreadBy || []) {
@@ -191,25 +191,6 @@ exports.onMessageCreated = onDocumentCreated("messages/{messageId}", async (even
       link: `/Messages?chat=${m.senderUid}`,
       tag: `chat-${m.chatId}`,
     });
-    // Anti-spam : un e-mail au plus par conversation et par demi-heure
-    const stateRef = db.doc(`users/${uid}/private/notif_state`);
-    const shouldSend = await db.runTransaction(async (tx) => {
-      const state = await tx.get(stateRef);
-      const last = state.exists ? state.get(`lastMessageEmail.${m.chatId}`) : null;
-      if (last && now - last.toMillis() < MESSAGE_EMAIL_COOLDOWN_MS) return false;
-      tx.set(stateRef, { lastMessageEmail: { [m.chatId]: Timestamp.fromMillis(now) } }, { merge: true });
-      return true;
-    });
-    if (!shouldSend) continue;
-    const to = await recipientEmail(uid);
-    const preview = m.text ? String(m.text).slice(0, 300) : (m.fileName ? `Fichier : ${m.fileName}` : "");
-    await sendMail(to, `Nouveau message de ${senderName || "ton binôme"}`,
-      renderEmail({
-        title: `${senderName || "Ton binôme"} t'a écrit`,
-        lines: preview ? [`« ${preview} »`] : [],
-        ctaLabel: "Lire et répondre",
-        ctaPath: `/Messages?chat=${m.senderUid}`,
-      }));
   }
 });
 

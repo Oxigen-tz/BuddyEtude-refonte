@@ -271,7 +271,7 @@ export default {
             title: "3. Why, and on what legal basis",
             items: [
               { label: "Running the service", text: "(account, buddy search, messaging, sessions, whiteboard): performance of the terms of use you accept when creating an account." },
-              { label: "Notifications", text: "(emails: new request, new message, session, reminders, Monday digest of compatible new students; push notifications if you turn them on): performance of the service. Each can be turned off at any time in Settings → Preferences." },
+              { label: "Notifications", text: "(emails: new request, session, reminders, Monday digest of compatible new students; push notifications if you turn them on): performance of the service. Each can be turned off at any time in Settings → Preferences." },
               { label: "Security and moderation", text: "(reports, bans, abuse protection, error tracking): legitimate interest in providing a safe and reliable service." },
               { label: "Internal statistics", text: "(number of sign-ups, buddies, sessions): legitimate interest; these are overall counts, with no profiling or advertising." }
             ]
@@ -1309,7 +1309,7 @@ export default {
           readReceipts: "Read receipts",
           readReceiptsDesc: "Your study buddy sees when you have read their messages (purple ✓✓). If you turn this off, you won’	 see when they read yours either.",
           emailNotifs: "Email notifications",
-          emailNotifsDesc: "New request, new message (at most one email per conversation every half hour), session reminders.",
+          emailNotifsDesc: "New request, accepted request, new session and reminders. Messages are not sent by email (turn on notifications to be alerted).",
           push: "Notifications on this device",
           pushDesc: "New messages, requests and session reminders, even when BuddyEtude is closed.",
           pushDenied: "Notifications are blocked in your browser: allow them in the site settings.",
@@ -1340,6 +1340,26 @@ export default {
         closePicker: "Close the color picker",
         saveColor: "Save this color",
         ink: "Ink (black / white depending on the theme)",
+        format: {
+          label: "Text formatting",
+          font: "Font",
+          fonts: { sans: "Modern", serif: "Classic", mono: "Typewriter", hand: "Handwriting" },
+          size: "Text size",
+          smaller: "Smaller text",
+          bigger: "Bigger text",
+          bold: "Bold (Ctrl+B)",
+          italic: "Italic (Ctrl+I)",
+          underline: "Underline (Ctrl+U)",
+          align: { left: "Align left", center: "Center", right: "Align right" },
+          color: "Text color",
+          highlight: "Highlight",
+          highlightColor: "Highlight in {{color}}",
+          noHighlight: "No highlight",
+          fixedWidth: "Fixed-width box (automatic line wrap)",
+          autoWidth: "Automatic width (one line per paragraph)",
+          resize: "Drag to change the box width",
+          done: "Done"
+        },
         selection: {
           edit: "Edit",
           delete: "Delete"
@@ -1383,7 +1403,7 @@ export default {
           select: "Select",
           selectHint: "Select: click a text or drawing to move it, change its color or size, edit or delete it",
           text: "Text",
-          textHint: "Text: click to write, click a text to edit it, drag it to move it (Shift+Enter: new line)",
+          textHint: "Text: click to write, click a text to edit it, drag it to move it. Enter: new line; click outside or Esc to finish",
           eraser: "Eraser",
           clearAll: "Clear the whole whiteboard",
           clearPage: "Clear the page"
