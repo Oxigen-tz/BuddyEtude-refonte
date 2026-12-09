@@ -149,6 +149,16 @@ export const AuthProvider = ({ children }) => {
     return auth.currentUser.emailVerified;
   }, [start]);
 
+  // Nom changé dans le profil (déjà accepté par Firestore) : le compte est mis à jour tout de suite,
+  // sans attendre la Cloud Function onDisplayNameChanged, pour que l'accueil et le menu suivent
+  const updateDisplayName = useCallback(async (name) => {
+    const { auth, authSdk } = await start();
+    const clean = (name || '').trim();
+    if (!auth.currentUser || !clean || auth.currentUser.displayName === clean) return;
+    await authSdk.updateProfile(auth.currentUser, { displayName: clean });
+    setUser(toAppUser(auth.currentUser));
+  }, [start]);
+
   const logout = async () => {
     const fb = await start();
     await fb.authSdk.signOut(fb.auth);
@@ -179,6 +189,7 @@ export const AuthProvider = ({ children }) => {
       resetPassword,
       resendVerification,
       refreshUser,
+      updateDisplayName,
       openLogin,
       loginCount,
       navigateToLogin,

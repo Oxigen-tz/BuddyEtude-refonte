@@ -8,14 +8,26 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { auditPage, auditDialog } from "./mobile-audit.mjs";
 
-const PORT = 5174;
+// Ports : ceux lancés par « firebase emulators:exec » (variables *_EMULATOR_HOST), pour pouvoir
+// faire tourner le scénario à côté d'émulateurs déjà ouverts (autre firebase.json, autres ports)
+const hostPort = (v, fallback) => Number(String(v || "").split(":").pop()) || fallback;
+const PORTS = {
+  AUTH: hostPort(process.env.FIREBASE_AUTH_EMULATOR_HOST, 9099),
+  FIRESTORE: hostPort(process.env.FIRESTORE_EMULATOR_HOST, 8080),
+  STORAGE: hostPort(process.env.FIREBASE_STORAGE_EMULATOR_HOST, 9199),
+  FUNCTIONS: Number(process.env.E2E_FUNCTIONS_PORT) || 5001,
+};
+const PORT = Number(process.env.E2E_PORT) || 5174;
 const BASE = `http://localhost:${PORT}`;
 const PROJECT = "demo-buddyetude";
-const FIRESTORE = `http://127.0.0.1:8080/v1/projects/${PROJECT}/databases/(default)/documents`;
+const FIRESTORE = `http://127.0.0.1:${PORTS.FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents`;
 
 // ------------------------------------------------------------------ Serveur du site
 const vite = spawn(process.platform === "win32" ? "npx.cmd" : "npx", ["vite", "--port", String(PORT), "--strictPort"], {
-  env: { ...process.env, VITE_USE_EMULATORS: "true", VITE_FIREBASE_PROJECT_ID: PROJECT },
+  env: {
+    ...process.env, VITE_USE_EMULATORS: "true", VITE_FIREBASE_PROJECT_ID: PROJECT,
+    ...Object.fromEntries(Object.entries(PORTS).map(([k, v]) => [`VITE_EMULATOR_${k}_PORT`, String(v)])),
+  },
   stdio: "ignore",
   shell: process.platform === "win32",
 });
@@ -127,6 +139,7 @@ async function scenario(browser) {
     await completeProfile(A, { level: "Licence", subject: "+ Mathématiques" });
     await completeProfile(B, { level: "Licence", subject: "+ Mathématiques" });
     await completeProfile(E, { level: "Master", subject: "+ Chimie" });
+    U.alice.uid = await uidOf(U.alice.name); // pour la suite, même après le changement de nom
   });
   await step("L'email n'est plus stocké dans les profils", async () => {
     const docs = await firestoreQuery("users", "display_name", U.alice.name);
@@ -324,9 +337,13 @@ async function scenario(browser) {
     await A.locator("#profile-name").fill(newName);
     await A.getByRole("button", { name: /Enregistrer/ }).click();
     await A.waitForURL(/Dashboard/, { timeout: 10000 });
-    await B.goto(BASE + "/Messages");
-    await B.getByRole("button", { name: new RegExp(newName) }).waitFor({ timeout: 20000 });
     U.alice.name = newName;
+    // Alice voit tout de suite son nouveau nom (sans recharger la page)
+    await A.getByText(`Bonjour, ${newName.split(" ")[0]}`).waitFor({ timeout: 10000 });
+    // Chez Bob, le nom est recopié par la Cloud Function onDisplayNameChanged : quelques secondes
+    // en ligne, parfois bien plus dans l'émulateur (déclencheurs traités les uns après les autres)
+    await B.goto(BASE + "/Messages");
+    await B.getByRole("button", { name: new RegExp(newName) }).waitFor({ timeout: 90000 });
   });
 
   await step("Session terminée → avis demandé et enregistré", async () => {
@@ -445,7 +462,7 @@ async function scenario(browser) {
   });
 
   await step("Modération : Alice (admin) bannit Eve depuis le signalement", async () => {
-    const aliceUid = await uidOf(U.alice.name);
+    const aliceUid = U.alice.uid || await uidOf(U.alice.name);
     await fetch(`${FIRESTORE}/admins?documentId=${aliceUid}`, {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer owner" },
       body: JSON.stringify({ fields: { since: { stringValue: "e2e" } } }),
@@ -499,7 +516,7 @@ async function scenario(browser) {
     await Z.getByRole("button", { name: "C'est fait" }).click();
     await Z.getByText(/pas encore vérifiée/).first().waitFor({ timeout: 10000 });
     // Clic sur le lien de l'e-mail (émulateur Auth), puis « C'est fait » : bandeau retiré
-    const oob = await (await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${PROJECT}/oobCodes`)).json();
+    const oob = await (await fetch(`http://127.0.0.1:${PORTS.AUTH}/emulator/v1/projects/${PROJECT}/oobCodes`)).json();
     const link = oob.oobCodes.reverse().find((c) => c.email === `zoe_${RUN}@test.com` && c.requestType === "VERIFY_EMAIL")?.oobLink;
     if (!link) throw new Error("e-mail de vérification non envoyé");
     await fetch(link);

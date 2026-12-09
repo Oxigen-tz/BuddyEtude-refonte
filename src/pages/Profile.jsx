@@ -22,7 +22,7 @@ import { useModeration } from "@/components/ModerationNotice";
 
 
 export default function Profile() {
-  const { user } = useAuth();
+  const { user, updateDisplayName } = useAuth();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const [profile, setProfile] = useState(null);
@@ -123,6 +123,8 @@ export default function Profile() {
       };
       // Le compteur d'étudiants de l'accueil est tenu à jour par la Cloud Function onProfileWrite
       await setDoc(docRef, dataToSave, { merge: true });
+      // Le nom du compte (accueil, menu) suit tout de suite ; sans gravité si ça échoue
+      updateDisplayName(dataToSave.display_name).catch(() => {});
       // merge: true côté Firestore → même chose côté état local (sinon des champs comme
       // profile_visible disparaissaient de l'état jusqu'au rechargement)
       setProfile(prev => ({ ...prev, ...dataToSave, age_bracket, parental_consent }));
