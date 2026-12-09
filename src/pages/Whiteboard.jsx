@@ -1201,7 +1201,11 @@ export default function Whiteboard() {
     } catch (error) {
       console.error("Import :", error);
       // Cause précise plutôt qu'un message générique (et le code, pour nous aider à corriger)
+      // Réponse du serveur Storage (ex. jeton App Check refusé ou règle) : dit pourquoi l'envoi est refusé
+      let server = "";
+      try { server = JSON.parse(error?.customData?.serverResponse || "{}")?.error?.message || ""; } catch { server = String(error?.customData?.serverResponse || ""); }
       const code = String(error?.code || error?.name || "");
+      const detail = [code, server.slice(0, 140)].filter(Boolean).join(" — ");
       const reason =
         error?.name === "PasswordException" ? 'whiteboard.import.errors.password'
         : error?.name === "InvalidPDFException" || error?.name === "FormatError" ? 'whiteboard.import.errors.invalid'
@@ -1210,7 +1214,7 @@ export default function Whiteboard() {
         : /network|retry-limit|unavailable|canceled/i.test(code) || !navigator.onLine ? 'whiteboard.import.errors.network'
         : error instanceof TypeError ? 'whiteboard.import.errors.browser'
         : null;
-      toast.error(reason ? t(reason) : t('whiteboard.import.error'), { description: code ? t('whiteboard.import.errors.code', { code }) : undefined });
+      toast.error(reason ? t(reason) : t('whiteboard.import.error'), { description: detail ? t('whiteboard.import.errors.code', { code: detail, interpolation: { escapeValue: false } }) : undefined, duration: 15000 });
     } finally {
       setImporting(null);
       if (pdfInputRef.current) pdfInputRef.current.value = "";
