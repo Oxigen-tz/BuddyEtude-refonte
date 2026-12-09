@@ -5,7 +5,7 @@ import { db, storage } from "../firebase/config";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import {
   doc, getDoc, setDoc, onSnapshot, collection, query, orderBy, deleteDoc,
-  serverTimestamp, writeBatch, updateDoc,
+  serverTimestamp, writeBatch, updateDoc, runTransaction,
 } from "firebase/firestore";
 import { Button } from "@/components/ui/button";
 import { HexColorPicker } from "react-colorful";
@@ -267,6 +267,13 @@ export default function Whiteboard() {
   useEffect(() => { setHistory([]); setRedoStack([]); setSelectedId(null); }, [boardId]);
   const [page, setPage] = useState(0);
   const [pageCount, setPageCount] = useState(1);
+  // Valeurs à jour pour les écouteurs de la base (page affichée, éléments)
+  const pageRef = useRef(0);
+  pageRef.current = page;
+  const strokesRef = useRef([]);
+  strokesRef.current = strokes;
+  const seenRemovalRef = useRef(undefined);                // dernière suppression de page déjà prise en compte
+  const [pageRemoval, setPageRemoval] = useState(null);    // { id, page, by } : suppression de page à appliquer ici
   const [backgrounds, setBackgrounds] = useState({});      // { numéro de page: URL de l'image }
   const [importing, setImporting] = useState(null);        // { done, total } pendant un import
   const pdfInputRef = useRef(null);
@@ -329,6 +336,7 @@ export default function Whiteboard() {
   useEffect(() => {
     if (!isValidBoard) return;
     const boardRef = doc(db, "whiteboards", boardId);
+    seenRemovalRef.current = undefined;
 
     getDoc(boardRef).then((snap) => {
       if (!snap.exists()) {
@@ -345,6 +353,13 @@ export default function Whiteboard() {
       const data = snap.exists() ? snap.data() : {};
       setPageCount(Math.max(1, data.pageCount || 1));
       setBackgrounds(data.backgrounds || {});
+      // Page supprimée par un autre membre : la première lecture sert de point de départ
+      const rm = data.pageRemoval || null;
+      if (seenRemovalRef.current === undefined) seenRemovalRef.current = rm?.id || null;
+      else if (rm?.id && rm.id !== seenRemovalRef.current) {
+        seenRemovalRef.current = rm.id;
+        setPageRemoval(rm);
+      }
       const image = data.image || null;
       if (!image) { setLegacyImage(null); return; }
       const img = new Image();
@@ -455,6 +470,7 @@ export default function Whiteboard() {
     setRedoStack((stack) => (stack.length ? stack.filter((r) => r.page !== entry.page) : stack));
   }, []);
 
+  const exists = (id) => strokesRef.current.some((x) => x.id === id);
   const createStroke = (stroke) => {
     const ref = doc(collection(db, "whiteboards", boardId, "strokes"));
     record({ page, kind: "add", id: ref.id });
@@ -467,7 +483,8 @@ export default function Whiteboard() {
     const before = {};
     Object.keys(after).forEach((k) => { before[k] = s[k] ?? FIELD_DEFAULTS[k]; });
     record({ page: s.page || 0, kind: "update", id: s.id, before, after });
-    updateDoc(strokeDoc(s.id), after).catch(saveError);
+    // Refus parce que l'élément vient d'être supprimé par un autre membre : rien à signaler
+    updateDoc(strokeDoc(s.id), after).catch((error) => { if (exists(s.id)) saveError(error); });
   };
   const removeStroke = (s) => {
     const { id, ...data } = s;
@@ -500,6 +517,8 @@ export default function Whiteboard() {
         await deleteDoc(strokeDoc(id));
         setRedoStack((stack) => [...stack, { ...entry, data }]);
       } else if (entry.kind === "update") {
+        // Élément supprimé entre-temps (par un autre membre) : plus rien à défaire dessus
+        if (!exists(entry.id)) return;
         await updateDoc(strokeDoc(entry.id), entry.before);
         setRedoStack((stack) => [...stack, entry]);
       } else {
@@ -507,6 +526,7 @@ export default function Whiteboard() {
         setRedoStack((stack) => [...stack, entry]);
       }
     } catch (error) {
+      if (!exists(entry.id) && entry.kind !== "delete") return;
       saveError(error);
     }
   };
@@ -519,7 +539,7 @@ export default function Whiteboard() {
     setSelectedId(null);
     try {
       if (entry.kind === "add") await restore(entry.id, entry.data);
-      else if (entry.kind === "update") await updateDoc(strokeDoc(entry.id), entry.after);
+      else if (entry.kind === "update") { if (!exists(entry.id)) return; await updateDoc(strokeDoc(entry.id), entry.after); }
       else await deleteDoc(strokeDoc(entry.id));
       setHistory((h) => [...h, entry]);
     } catch (error) {
@@ -542,7 +562,9 @@ export default function Whiteboard() {
   const editText = (s) => {
     setSelectedId(null);
     setOpenMenu(null);
-    openTextEditor({ x: s.x, y: s.y, text: s.text || "", editId: s.id, style: styleOf(s) });
+    // origin : l'état au début de la modification. À la fin, seul ce que J'AI changé est enregistré
+    // (un déplacement ou une mise en forme faits entre-temps par un autre membre sont gardés)
+    openTextEditor({ x: s.x, y: s.y, text: s.text || "", editId: s.id, style: styleOf(s), origin: { x: s.x, y: s.y, text: s.text || "", style: styleOf(s) } });
   };
   const newTextStyle = () => ({ ...textStyle, color, fontSize: textSize, w: null, h: null });
   const closeTextInput = () => {
@@ -557,29 +579,39 @@ export default function Whiteboard() {
     try {
       const text = textInput.text.replace(/\s+$/, "").replace(/^\n+/, "").slice(0, MAX_TEXT);
       const style = textInput.style || newTextStyle();
-      if (textInput.editId) {
-        const original = strokes.find((s) => s.id === textInput.editId);
-        if (original) {
-          if (!text.trim()) removeStroke(original);   // texte vidé : il est supprimé
-          else {
-            const current = styleOf(original);
-            const after = {};
-            if (text !== original.text) after.text = text;
-            // Cadre agrandi par la gauche ou par le haut : le texte a bougé
-            if (textInput.x !== original.x) after.x = textInput.x;
-            if (textInput.y !== original.y) after.y = textInput.y;
-            const finalStyle = { ...style, h: fitHeight({ ...style, text }) };
-            Object.keys(current).forEach((k) => { if (finalStyle[k] !== current[k]) after[k] = finalStyle[k]; });
-            if (Object.keys(after).length) updateStroke(original, after);
-          }
-        }
-      } else if (text.trim()) {
+      const createText = () => {
         const fields = { ...style, h: fitHeight({ ...style, text }) };
         if (fields.w == null) delete fields.w;
         if (fields.h == null) delete fields.h;
         if (fields.highlight == null) delete fields.highlight;
         createStroke({ tool: "text", text, x: textInput.x, y: textInput.y, ...fields });
-      }
+      };
+      if (textInput.editId) {
+        const original = strokes.find((s) => s.id === textInput.editId);
+        const origin = textInput.origin || (original && { x: original.x, y: original.y, text: original.text || "", style: styleOf(original) });
+        if (!original) {
+          // Supprimé par un autre membre pendant la modification : ce que j'ai tapé n'est pas perdu
+          if (text.trim() && origin && text !== origin.text) createText();
+        } else if (!text.trim()) removeStroke(original);   // texte vidé : il est supprimé
+        else {
+          const current = styleOf(original);
+          const after = {};
+          if (text !== origin.text && text !== original.text) after.text = text;
+          // Cadre agrandi par la gauche ou par le haut : le texte a bougé (sinon, on garde la position
+          // actuelle : un autre membre a pu le déplacer pendant que j'écrivais)
+          if (textInput.x !== origin.x) after.x = textInput.x;
+          if (textInput.y !== origin.y) after.y = textInput.y;
+          const finalStyle = { ...style, h: fitHeight({ ...style, text }) };
+          const originH = fitHeight({ ...origin.style, text: origin.text });
+          Object.keys(current).forEach((k) => {
+            const was = k === "h" ? originH : origin.style[k];
+            if (finalStyle[k] !== was && finalStyle[k] !== current[k]) after[k] = finalStyle[k];
+          });
+          // Texte modifié : sa hauteur automatique suit
+          if ("text" in after && !("h" in after) && (current.h ?? null) !== (finalStyle.h ?? null)) after.h = finalStyle.h;
+          if (Object.keys(after).length) updateStroke(original, after);
+        }
+      } else if (text.trim()) createText();
     } finally {
       closeTextInput();
       isFinalizingRef.current = false;
@@ -908,6 +940,9 @@ export default function Whiteboard() {
     if (!r || r.kind === "edit") return;
     setResizing(null);
     const s = strokes.find((x) => x.id === r.id);
+    // Toucher une poignée sans glisser = toucher le texte sélectionné : on le modifie (sur téléphone,
+    // les poignées recouvrent le début et la fin d'une ligne de texte)
+    if (s && !r.patch) { if (s.tool === "text") editText(s); return; }
     if (!s || !r.patch) return;
     const next = { ...s, ...r.patch };
     if ("h" in r.patch) next.h = fitHeight(next);
@@ -930,9 +965,10 @@ export default function Whiteboard() {
           width: `calc(${(frame.w / CANVAS_WIDTH) * 100}% + ${2 * padPx}px)`, height: `calc(${(frame.h / CANVAS_HEIGHT) * 100}% + ${2 * padPx}px)`,
         }}>
         {HANDLES.map(([edge, left, top]) => {
-          // Cadre petit à l'écran : seulement les coins (les poignées du milieu se chevaucheraient)
+          // Cadre peu haut à l'écran (une ligne sur téléphone) : les poignées se chevaucheraient, on
+          // garde gauche et droite (la largeur est ce qu'on règle le plus ; zoomer fait réapparaître les autres)
+          if (screenH < 30 && edge !== "e" && edge !== "w") return null;
           if ((edge === "n" || edge === "s") && screenW < 44) return null;
-          if ((edge === "e" || edge === "w") && screenH < 30) return null;
           return (
             <div key={edge} data-handle={edge} title={t('whiteboard.format.resize')}
               onPointerDown={(e) => startResize(e, kind, edge)} onPointerMove={moveResize} onPointerUp={endResize} onPointerCancel={endResize}
@@ -1042,11 +1078,39 @@ export default function Whiteboard() {
     setPage(n);
   };
   const goToPage = (n) => { if (n >= 0 && n < pageCount) showPage(n); };
+  // Un autre membre a supprimé une page : les pages suivantes ont remonté d'un cran. On garde le même
+  // contenu à l'écran (page affichée décalée) ; si c'était la page affichée, on passe à la voisine.
+  useEffect(() => {
+    if (!pageRemoval) return;
+    const rm = pageRemoval;
+    setPageRemoval(null);
+    if (rm.by === user?.uid) return;
+    setHistory([]);
+    setRedoStack([]);
+    const cur = pageRef.current;
+    if (cur > rm.page) setPage(cur - 1);
+    else if (cur === rm.page) {
+      showPage(Math.max(0, Math.min(cur, pageCount - 1)));
+      toast.info(t('whiteboard.pageRemovedHere', { page: rm.page + 1 }));
+    }
+  }, [pageRemoval]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Garde-fou : jamais sur une page qui n'existe plus
+  useEffect(() => { if (page > pageCount - 1 && !pageRemoval) setPage(pageCount - 1); }, [page, pageCount, pageRemoval]);
   const addPage = async () => {
     if (pageCount >= MAX_PAGES) return;
     try {
-      await updateDoc(doc(db, "whiteboards", boardId), { pageCount: pageCount + 1 });
-      showPage(pageCount);
+      // Transaction : si un autre membre ajoute une page au même moment, chacun obtient la sienne
+      const ref = doc(db, "whiteboards", boardId);
+      const added = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        const count = Math.max(1, snap.data()?.pageCount || 1);
+        if (count >= MAX_PAGES) return null;
+        tx.update(ref, { pageCount: count + 1 });
+        return count;
+      });
+      if (added == null) return;
+      setPageCount((c) => Math.max(c, added + 1));
+      showPage(added);
     } catch (error) {
       saveError(error);
     }
@@ -1075,7 +1139,11 @@ export default function Whiteboard() {
         if (n < p) nextBackgrounds[n] = url;
         else if (n > p) nextBackgrounds[n - 1] = url;
       });
-      const update = { pageCount: pageCount - 1, backgrounds: nextBackgrounds };
+      // pageRemoval : les autres membres connectés se recalent (même contenu à l'écran)
+      const update = {
+        pageCount: pageCount - 1, backgrounds: nextBackgrounds,
+        pageRemoval: { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, page: p, by: user.uid },
+      };
       if (p === 0 && legacyImage) update.image = null;
       await updateDoc(doc(db, "whiteboards", boardId), update);
       // Les numéros de page ont changé : l'historique de la séance ne correspond plus
@@ -1165,7 +1233,7 @@ export default function Whiteboard() {
       setImporting({ done: 0, total });
 
       // 2) chaque page est rendue en image, envoyée, puis ajoutée au tableau
-      const urls = {};
+      const uploaded = [];
       let done = 0;
       for (const job of jobs.slice(0, total)) {
         let url = null;
@@ -1187,17 +1255,30 @@ export default function Whiteboard() {
             img.close?.();
           });
         }
-        urls[start + done] = url;
+        uploaded.push(url);
         done++;
         setImporting({ done, total });
       }
       if (!done) return;
-      await setDoc(doc(db, "whiteboards", boardId), {
-        pageCount: Math.max(pageCount, start + done),
-        backgrounds: urls,
-      }, { merge: true });
-      showPage(start);
-      toast.success(t(truncated ? 'whiteboard.pdf.truncated' : 'whiteboard.pdf.done', { count: done }));
+      // Les pages sont réservées au moment d'enregistrer (transaction) : si un autre membre a ajouté
+      // des pages ou importé un fichier pendant l'envoi, rien n'est écrasé, l'import se place à la suite
+      const ref = doc(db, "whiteboards", boardId);
+      const placed = await runTransaction(db, async (tx) => {
+        const d = (await tx.get(ref)).data() || {};
+        const count = Math.max(1, d.pageCount || 1);
+        const stillBlank = isBlank && count === 1 && !(d.backgrounds || {})[0] && !strokesRef.current.length;
+        const from = stillBlank ? 0 : count;
+        const n = Math.min(uploaded.length, MAX_PAGES - from);
+        if (n <= 0) return null;
+        const update = { pageCount: Math.max(count, from + n) };
+        uploaded.slice(0, n).forEach((url, i) => { update[`backgrounds.${from + i}`] = url; });
+        tx.update(ref, update);
+        return { from, n, count: Math.max(count, from + n) };
+      });
+      if (!placed) { toast.error(t('whiteboard.pdf.truncated', { count: 0 })); return; }
+      setPageCount((c) => Math.max(c, placed.count));
+      showPage(placed.from);
+      toast.success(t(truncated || placed.n < done ? 'whiteboard.pdf.truncated' : 'whiteboard.pdf.done', { count: placed.n }));
     } catch (error) {
       console.error("Import :", error);
       // Cause précise plutôt qu'un message générique (et le code, pour nous aider à corriger)

@@ -1376,6 +1376,7 @@ export default {
         deletePage: "Delete this page",
         deletePageConfirm: "Delete page {{page}} and everything on it? The following pages move up one.",
         pageDeleted: "Page {{page}} deleted",
+        pageRemovedHere: "Page {{page}} was deleted by another member: you are now on the next page.",
         size: "Size",
         sizeEraser: "Eraser",
         sizeText: "Text",

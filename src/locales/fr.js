@@ -1376,6 +1376,7 @@ export default {
         deletePage: "Supprimer cette page",
         deletePageConfirm: "Supprimer la page {{page}} et tout ce qu'elle contient ? Les pages suivantes remontent d'un cran.",
         pageDeleted: "Page {{page}} supprimée",
+        pageRemovedHere: "La page {{page}} a été supprimée par un autre membre : tu es sur la page voisine.",
         size: "Taille",
         sizeEraser: "Gomme",
         sizeText: "Texte",
