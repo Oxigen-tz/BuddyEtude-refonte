@@ -58,7 +58,7 @@ function BoardArt() {
 // en une ligne d'icônes. Remplace l'ancienne galerie horizontale, longue et déroutante sur téléphone.
 const BLOCKS = [
   // shot : vraie capture de l'appli (comptes fictifs sur les émulateurs), dans public/app/
-  { id: "filters", icon: Target, Art: MatchArt, glow: "bg-brand-500", shot: { src: "/app/search.webp", w: 1200, h: 566, mobile: "/app/search-mobile.webp" } },
+  { id: "filters", icon: Target, Art: MatchArt, glow: "bg-brand-500", shot: { src: "/app/search-mobile.webp", w: 800, h: 572 } }, // deux cartes : lisible partout
   { id: "chat", icon: MessageCircle, Art: ChatArt, glow: "bg-sky-500", shot: { src: "/app/messages.webp", w: 900, h: 505 } },
   { id: "whiteboard", icon: PenTool, Art: BoardArt, glow: "bg-purple-500", shot: { src: "/app/whiteboard.webp", w: 1200, h: 750 } },
 ];
@@ -71,18 +71,17 @@ const MORE = [
 function FeatureBlock({ id, icon: Icon, Art, glow, flip, shot }) {
   const { t } = useTranslation();
   return (
-    <motion.article {...reveal()} className="relative grid md:grid-cols-2 gap-6 md:gap-12 items-center">
-      <div className={flip ? "md:order-2" : ""}>
+    <motion.article {...reveal()} className="relative grid md:grid-cols-5 gap-6 md:gap-10 items-center">
+      {/* Texte sur 2/5, capture sur 3/5 : les captures restent lisibles */}
+      <div className={`md:col-span-2 ${flip ? "md:order-2" : ""}`}>
         <span className="w-12 h-12 rounded-2xl bg-white/10 border border-white/10 text-white flex items-center justify-center mb-5"><Icon className="w-5 h-5" /></span>
         <h3 className="font-display text-2xl sm:text-3xl font-bold text-white">{t(`features.items.${id}.title`)}</h3>
         <p className="mt-3 text-white/60 leading-relaxed text-[15px] sm:text-base max-w-md">{t(`features.items.${id}.desc`)}</p>
       </div>
-      <div className="relative rounded-[2rem] bg-gradient-to-b from-white/[0.09] to-white/[0.02] border border-white/10 p-6 sm:p-8 overflow-hidden" aria-hidden="true">
+      <div className="relative md:col-span-3 rounded-[2rem] bg-gradient-to-b from-white/[0.09] to-white/[0.02] border border-white/10 p-4 sm:p-6 overflow-hidden" aria-hidden="true">
         <div className={`absolute -top-24 -right-24 w-64 h-64 rounded-full ${glow} opacity-25 blur-[80px]`} />
         {shot ? (
           <picture>
-            {/* Téléphone : recadrage sur deux cartes, lisible sur un petit écran */}
-            {shot.mobile && <source media="(max-width: 639px)" srcSet={shot.mobile} />}
             <img src={shot.src} width={shot.w} height={shot.h} alt="" loading="lazy" decoding="async"
               className="relative w-full h-auto rounded-2xl shadow-lift ring-1 ring-white/10" />
           </picture>

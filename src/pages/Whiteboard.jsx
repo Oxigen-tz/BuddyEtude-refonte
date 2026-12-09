@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import {
   X, Eraser, Pen, Trash2, Download, Circle, Palette, Plus, Undo2, Redo2, Type, ChevronLeft, ChevronRight,
   FileUp, FileMinus, Loader2, MousePointer2, PencilLine, Bold, Italic, Underline, AlignLeft, AlignCenter,
-  AlignRight, Highlighter, WrapText, Check, ChevronDown, AArrowDown, AArrowUp, Baseline,
+  AlignRight, Highlighter, WrapText, Check, ChevronDown, AArrowDown, AArrowUp, Baseline, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/AuthContext";
@@ -37,6 +37,7 @@ const LINE_HEIGHT = 1.25;
 const MAX_TEXT = 500;
 const MAX_POINTS = 6000;     // coordonnées par trait (x, y à la suite) : voir firestore.rules
 const MIN_DISTANCE = 2;      // en dessous, un point n'apporte rien et alourdit le trait
+const ZOOM_MIN = 1, ZOOM_MAX = 4; // zoom du tableau (1 = tableau entier à l'écran)
 const DRAG_THRESHOLD = 4;    // en dessous, c'est un clic et non un glisser
 const MAX_PAGES = 200;       // voir firestore.rules
 const MAX_PDF_PAGES = 20;    // pages importées par PDF
@@ -46,7 +47,7 @@ const PDF_RENDER_SCALE = 1.5; // fonds rendus en 1800 × 1200 pour rester nets
 // Valeur d'un champ absent (anciens éléments), pour pouvoir le « défaire »
 const FIELD_DEFAULTS = {
   fontSize: 24, color: "ink", width: 6, fontFamily: "sans", bold: null, italic: false, underline: false,
-  align: "left", w: null, highlight: null,
+  align: "left", w: null, h: null, highlight: null,
 };
 // Mise en forme d'une zone de texte (comme dans un traitement de texte) : police, taille, gras,
 // italique, souligné, alignement, couleur, surlignage, largeur du cadre (retour à la ligne auto).
@@ -82,6 +83,7 @@ const styleOf = (s) => ({
   underline: Boolean(s.underline),
   align: ALIGNS.includes(s.align) ? s.align : "left",
   w: s.w ?? null,
+  h: s.h ?? null,
   highlight: s.highlight ?? null,
 });
 // Retour à la ligne automatique dans un cadre de largeur fixe (mot par mot ; un mot trop long est coupé)
@@ -113,12 +115,20 @@ function layoutText(s) {
   });
   const lines = texts.map((text) => ({ text, w: ctx.measureText(text).width }));
   const lineH = size * LINE_HEIGHT;
-  return { lines, size, lineH, width: maxW || Math.max(size / 2, ...lines.map((l) => l.w)), height: lines.length * lineH };
+  const height = lines.length * lineH;
+  // Le cadre peut être agrandi en hauteur (h) ; il n'est jamais plus petit que le texte qu'il contient
+  return { lines, size, lineH, width: maxW || Math.max(size / 2, ...lines.map((l) => l.w)), height, boxHeight: Math.max(height, s.h || 0) };
+}
+// Hauteur à enregistrer : seulement si le cadre est plus haut que son texte (sinon hauteur automatique)
+function fitHeight(s) {
+  if (!s.h) return null;
+  const h = Math.round(Math.min(800, s.h));
+  return h > layoutText({ ...s, h: null }).height + 1 ? h : null;
 }
 function boxOf(s) {
   if (s.tool === "text") {
     const layout = layoutText(s);
-    return { x: s.x, y: s.y, w: layout.width, h: layout.height };
+    return { x: s.x, y: s.y, w: layout.width, h: layout.boxHeight };
   }
   const pts = s.points || [];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -223,14 +233,33 @@ export default function Whiteboard() {
   const [textStyle, setTextStyle] = useState({ fontFamily: "sans", bold: false, italic: false, underline: false, align: "left", highlight: null });
   const [textSize, setTextSize] = useState(24);
   const [openMenu, setOpenMenu] = useState(null);         // menu ouvert de la barre de mise en forme
-  const [resizing, setResizing] = useState(null);          // { id, w } : cadre de texte en cours d'élargissement
+  const [resizing, setResizing] = useState(null);          // { id, patch: { x, y, w, h } } : cadre de texte en cours de redimensionnement
   const resizeRef = useRef(null);
   const textInputRef = useRef(null);
   const isFinalizingRef = useRef(false);
   const skipBlurRef = useRef(false);
   const [selectedId, setSelectedId] = useState(null);
 
-  const [strokes, setStrokes] = useState([]);
+  const [savedStrokes, setStrokes] = useState([]);
+  // Modifications pas encore revenues de la base : affichées tout de suite (sinon l'élément
+  // déplacé ou redimensionné revenait un instant à son ancienne place)
+  const [pending, setPending] = useState({});
+  const strokes = useMemo(() => (Object.keys(pending).length
+    ? savedStrokes.map((s) => (pending[s.id] ? { ...s, ...pending[s.id] } : s))
+    : savedStrokes), [savedStrokes, pending]);
+  useEffect(() => {
+    // Retirer ce que la base a bien enregistré
+    setPending((p) => {
+      const ids = Object.keys(p);
+      if (!ids.length) return p;
+      const next = { ...p };
+      ids.forEach((id) => {
+        const s = savedStrokes.find((x) => x.id === id);
+        if (!s || Object.keys(p[id]).every((k) => JSON.stringify(s[k] ?? null) === JSON.stringify(p[id][k] ?? null))) delete next[id];
+      });
+      return Object.keys(next).length === ids.length ? p : next;
+    });
+  }, [savedStrokes]);
   // Mes actions de la séance (sur cet appareil), pour Défaire / Refaire :
   // { page, kind: "add" | "update" | "delete", id, data?, before?, after? }
   const [history, setHistory] = useState([]);
@@ -244,6 +273,12 @@ export default function Whiteboard() {
   const [legacyImage, setLegacyImage] = useState(null);   // ancien format (image entière)
   const drawingRef = useRef(null);                         // trait en cours : { tool, color, width, points }
   const pointerRef = useRef(null);                         // doigt / stylet / souris en cours
+  const pointerTypeRef = useRef(null);
+  const touchesRef = useRef(new Map());                    // doigts posés sur le tableau (pincement)
+  const pinchRef = useRef(null);                           // pincement / déplacement à deux doigts en cours
+  const anchorRef = useRef(null);                          // point du tableau à garder sous les doigts
+  const scrollRef = useRef(null);
+  const boardRef = useRef(null);
   const gestureRef = useRef(null);                         // ce que fait le pointeur appuyé
   const [moving, setMoving] = useState(null);              // { id, dx, dy } : élément en cours de déplacement
   const previewRef = useRef(null);                         // cercle qui montre la taille du stylo / de la gomme
@@ -282,7 +317,13 @@ export default function Whiteboard() {
     observer.observe(area);
     return () => observer.disconnect();
   }, [isValidBoard]);
-  const scale = (fitWidth || CANVAS_WIDTH) / CANVAS_WIDTH;
+  // Zoom (boutons, pincement à deux doigts, Ctrl + molette) : le tableau s'agrandit et se déplace
+  // dans sa zone (défilement). Sur téléphone, le tableau entier ne fait que quelques centimètres de haut.
+  const [zoom, setZoom] = useState(1);
+  const scale = ((fitWidth || CANVAS_WIDTH) * zoom) / CANVAS_WIDTH;
+  // Résolution du dessin : suit l'écran et le zoom, pour un texte net même agrandi
+  const [dpr] = useState(() => (typeof window !== "undefined" && window.devicePixelRatio) || 1);
+  const res = Math.min(2.5, Math.max(1, Math.round(dpr * scale * 2) / 2));
 
   // --- Lecture : document du tableau (création au premier passage) + éléments en temps réel
   useEffect(() => {
@@ -374,13 +415,15 @@ export default function Whiteboard() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
+    // Le dessin est toujours en unités du tableau (1200 × 800), quelle que soit la résolution
+    ctx.setTransform(canvas.width / CANVAS_WIDTH, 0, 0, canvas.height / CANVAS_HEIGHT, 0, 0);
     ctx.globalCompositeOperation = "source-over";
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     if (legacyImage && page === 0) ctx.drawImage(legacyImage, 0, 0);
     pageStrokes.forEach((s) => {
       if (s.id === editingId) return; // le texte en cours de modification est affiché dans la zone de saisie
       let shown = moving && s.id === moving.id ? translated(s, moving.dx, moving.dy) : s;
-      if (resizing && s.id === resizing.id) shown = { ...shown, w: resizing.w };
+      if (resizing && s.id === resizing.id) shown = { ...shown, ...resizing.patch };
       drawStroke(ctx, shown);
     });
     // Le trait en cours est redessiné par-dessus : un trait du binôme reçu pendant qu'on dessine
@@ -388,14 +431,15 @@ export default function Whiteboard() {
     if (drawingRef.current) drawStroke(ctx, drawingRef.current);
   }, [pageStrokes, legacyImage, page, drawStroke, moving, resizing, editingId]);
 
-  useEffect(() => { redraw(); }, [redraw]);
+  // res : changer la taille du canvas l'efface, on redessine
+  useEffect(() => { redraw(); }, [redraw, res]);
 
   const getPoint = (e) => {
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
     return {
-      x: Math.round((e.clientX - rect.left) * (canvas.width / rect.width)),
-      y: Math.round((e.clientY - rect.top) * (canvas.height / rect.height)),
+      x: Math.round((e.clientX - rect.left) * (CANVAS_WIDTH / rect.width)),
+      y: Math.round((e.clientY - rect.top) * (CANVAS_HEIGHT / rect.height)),
     };
   };
 
@@ -417,6 +461,9 @@ export default function Whiteboard() {
     setDoc(ref, { ...stroke, page, uid: user.uid, createdAt: serverTimestamp() }).catch(saveError);
   };
   const updateStroke = (s, after) => {
+    setPending((p) => ({ ...p, [s.id]: { ...p[s.id], ...after } }));
+    // Écriture refusée (hors ligne trop longtemps, règles) : on finit par revenir à la base
+    setTimeout(() => setPending((p) => { if (!p[s.id]) return p; const next = { ...p }; delete next[s.id]; return next; }), 8000);
     const before = {};
     Object.keys(after).forEach((k) => { before[k] = s[k] ?? FIELD_DEFAULTS[k]; });
     record({ page: s.page || 0, kind: "update", id: s.id, before, after });
@@ -497,7 +544,7 @@ export default function Whiteboard() {
     setOpenMenu(null);
     openTextEditor({ x: s.x, y: s.y, text: s.text || "", editId: s.id, style: styleOf(s) });
   };
-  const newTextStyle = () => ({ ...textStyle, color, fontSize: textSize, w: null });
+  const newTextStyle = () => ({ ...textStyle, color, fontSize: textSize, w: null, h: null });
   const closeTextInput = () => {
     skipBlurRef.current = true;
     setOpenMenu(null);
@@ -518,13 +565,18 @@ export default function Whiteboard() {
             const current = styleOf(original);
             const after = {};
             if (text !== original.text) after.text = text;
-            Object.keys(current).forEach((k) => { if (style[k] !== current[k]) after[k] = style[k]; });
+            // Cadre agrandi par la gauche ou par le haut : le texte a bougé
+            if (textInput.x !== original.x) after.x = textInput.x;
+            if (textInput.y !== original.y) after.y = textInput.y;
+            const finalStyle = { ...style, h: fitHeight({ ...style, text }) };
+            Object.keys(current).forEach((k) => { if (finalStyle[k] !== current[k]) after[k] = finalStyle[k]; });
             if (Object.keys(after).length) updateStroke(original, after);
           }
         }
       } else if (text.trim()) {
-        const fields = { ...style };
+        const fields = { ...style, h: fitHeight({ ...style, text }) };
         if (fields.w == null) delete fields.w;
+        if (fields.h == null) delete fields.h;
         if (fields.highlight == null) delete fields.highlight;
         createStroke({ tool: "text", text, x: textInput.x, y: textInput.y, ...fields });
       }
@@ -532,6 +584,15 @@ export default function Whiteboard() {
       closeTextInput();
       isFinalizingRef.current = false;
     }
+  };
+
+  // Supprimer le texte en cours de saisie : un texte existant est effacé (Défaire le remet),
+  // un nouveau texte est simplement abandonné
+  const deleteEditingText = () => {
+    if (!textInput.visible) return;
+    const original = textInput.editId && strokes.find((s) => s.id === textInput.editId);
+    closeTextInput();
+    if (original) removeStroke(original);
   };
 
   // --- Pointeur (souris, doigt, stylet) : capturé sur le tableau, un trait continue même si on
@@ -588,13 +649,80 @@ export default function Whiteboard() {
     }
   };
 
+  // --- Zoom : garder un point du tableau sous les doigts (ou au centre) pendant qu'on zoome
+  const applyAnchor = () => {
+    const a = anchorRef.current, board = boardRef.current, sc = scrollRef.current;
+    if (!a || !board || !sc) return;
+    const r = board.getBoundingClientRect();
+    sc.scrollLeft += r.left - (a.cx - a.fx * r.width);
+    sc.scrollTop += r.top - (a.cy - a.fy * r.height);
+  };
+  const anchorAt = (cx, cy) => {
+    const r = boardRef.current.getBoundingClientRect();
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    return { fx: clamp01((cx - r.left) / r.width), fy: clamp01((cy - r.top) / r.height), cx, cy };
+  };
+  const clampZoom = (z) => { const v = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)); return v < 1.04 ? 1 : Math.round(v * 100) / 100; };
+  const zoomAt = (cx, cy, next) => {
+    if (!boardRef.current) return;
+    anchorRef.current = anchorAt(cx, cy);
+    flushSync(() => setZoom(clampZoom(next)));
+    applyAnchor();
+  };
+  const zoomBy = (factor) => {
+    const sc = scrollRef.current;
+    if (!sc) return;
+    const r = sc.getBoundingClientRect();
+    zoomAt(r.left + r.width / 2, r.top + r.height / 2, zoom * factor);
+  };
+  const zoomLive = useRef(zoom);
+  zoomLive.current = zoom;
+  // Ctrl + molette (et pincement sur un pavé tactile) : zoom du tableau et non de la page
+  useEffect(() => {
+    const sc = scrollRef.current;
+    if (!sc) return undefined;
+    const onWheel = (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      zoomAt(e.clientX, e.clientY, zoomLive.current * Math.exp(-e.deltaY / 300));
+    };
+    sc.addEventListener("wheel", onWheel, { passive: false });
+    return () => sc.removeEventListener("wheel", onWheel);
+  });
+  const touchPair = () => {
+    const [a, b] = [...touchesRef.current.values()];
+    return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+  };
+  // Deuxième doigt : le geste du premier (trait commencé, déplacement) est annulé, on passe au
+  // pincement (zoom) et au déplacement du tableau à deux doigts
+  const startPinch = () => {
+    const g = gestureRef.current;
+    gestureRef.current = null;
+    pointerRef.current = null;
+    if (g?.kind === "draw") { drawingRef.current = null; redraw(); }
+    if (g?.kind === "drag") setMoving(null);
+    const p = touchPair();
+    pinchRef.current = { d0: p.d, z0: zoom, ...anchorAt(p.cx, p.cy) };
+  };
+
   const onPointerDown = (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    // Un deuxième doigt (paume) n'interrompt pas le geste en cours. Même pointeur : son
+    if (e.pointerType === "touch") {
+      touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinchRef.current) return;
+      // Deux doigts (et pas un stylet en train d'écrire, dont la paume touche l'écran) : zoom
+      if (touchesRef.current.size === 2 && pointerTypeRef.current !== "pen" && !textInput.visible) {
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+        startPinch();
+        return;
+      }
+    }
+    // Un autre pointeur (paume) n'interrompt pas le geste en cours. Même pointeur : son
     // relâchement a été perdu, on termine proprement le geste précédent.
     if (pointerRef.current != null && pointerRef.current !== e.pointerId) return;
     if (pointerRef.current === e.pointerId) endGesture();
     pointerRef.current = e.pointerId;
+    pointerTypeRef.current = e.pointerType;
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
     setIsCustomColorOpen(false);
     setOpenMenu(null);
@@ -621,6 +749,19 @@ export default function Whiteboard() {
   };
 
   const onPointerMove = (e) => {
+    if (e.pointerType === "touch" && touchesRef.current.has(e.pointerId)) {
+      touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const p = pinchRef.current;
+      if (p) {
+        if (touchesRef.current.size < 2) return;
+        const now = touchPair();
+        anchorRef.current = { fx: p.fx, fy: p.fy, cx: now.cx, cy: now.cy };
+        const next = clampZoom(p.z0 * (now.d / p.d0));
+        if (next !== zoom) flushSync(() => setZoom(next));
+        applyAnchor();
+        return;
+      }
+    }
     showPreview(e);
     const canvas = canvasRef.current;
     if (pointerRef.current == null && (tool === "select" || tool === "text")) {
@@ -657,8 +798,14 @@ export default function Whiteboard() {
   };
 
   const onPointerEnd = (e) => {
+    if (e.pointerType === "touch") {
+      touchesRef.current.delete(e.pointerId);
+      // Fin du pincement quand un doigt se lève ; l'autre doigt ne dessine pas
+      if (pinchRef.current) { if (touchesRef.current.size < 2) pinchRef.current = null; return; }
+    }
     if (e.pointerId !== pointerRef.current) return;
     pointerRef.current = null;
+    pointerTypeRef.current = null;
     endGesture();
   };
 
@@ -710,40 +857,95 @@ export default function Whiteboard() {
     if (selected && size !== selected.width) updateStroke(selected, { width: size });
   };
 
-  // Largeur du cadre de texte : poignée à droite (zone en cours de saisie ou texte sélectionné)
-  const startResize = (e, kind) => {
+  // Cadre de texte redimensionnable comme dans un traitement de texte : poignées sur les 4 côtés et
+  // les 4 coins (zone en cours de saisie ou texte sélectionné). Largeur : retour à la ligne
+  // automatique ; hauteur : jamais plus petite que le texte. Par la gauche ou le haut, le cadre
+  // s'agrandit de ce côté (le texte bouge, le bord opposé reste en place).
+  const startResize = (e, kind, edge) => {
     e.preventDefault();
     e.stopPropagation();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
     const source = kind === "edit"
-      ? { ...textInput.style, text: textInput.text || t('whiteboard.textPlaceholder'), x: textInput.x }
+      ? { ...textInput.style, text: textInput.text || t('whiteboard.textPlaceholder'), x: textInput.x, y: textInput.y }
       : selected;
-    resizeRef.current = { kind, id: kind === "edit" ? null : selected.id, startX: e.clientX, startW: source.w || layoutText(source).width, x: source.x, w: null };
+    const layout = layoutText(source);
+    resizeRef.current = {
+      kind, edge, id: kind === "edit" ? null : selected.id, source,
+      startX: e.clientX, startY: e.clientY,
+      x0: source.x, y0: source.y, w0: source.w || layout.width, h0: layout.boxHeight, patch: null,
+    };
   };
   const moveResize = (e) => {
     const r = resizeRef.current;
     if (!r) return;
     const rect = canvasRef.current.getBoundingClientRect();
-    const w = Math.round(Math.max(MIN_BOX, Math.min(CANVAS_WIDTH - r.x, r.startW + (e.clientX - r.startX) * (CANVAS_WIDTH / rect.width))));
-    r.w = w;
-    if (r.kind === "edit") setTextInput((ti) => ({ ...ti, style: { ...ti.style, w } }));
-    else setResizing({ id: r.id, w });
+    const k = CANVAS_WIDTH / rect.width;
+    const dx = (e.clientX - r.startX) * k, dy = (e.clientY - r.startY) * k;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const patch = {};
+    if (r.edge.includes("e")) patch.w = Math.round(clamp(r.w0 + dx, MIN_BOX, CANVAS_WIDTH - r.x0));
+    if (r.edge.includes("w")) {
+      patch.w = Math.round(clamp(r.w0 - dx, MIN_BOX, r.x0 + r.w0));
+      patch.x = Math.round(r.x0 + r.w0 - patch.w);
+    }
+    const minH = (r.source.fontSize || 24) * LINE_HEIGHT;
+    if (r.edge.includes("s")) patch.h = Math.round(clamp(r.h0 + dy, minH, CANVAS_HEIGHT - r.y0));
+    if (r.edge.includes("n")) {
+      // Le haut ne descend pas sous le texte : il faudrait le couper
+      const contentH = layoutText({ ...r.source, ...patch, h: null }).height;
+      patch.h = Math.round(clamp(r.h0 - dy, contentH, r.y0 + r.h0));
+      patch.y = Math.round(r.y0 + r.h0 - patch.h);
+    }
+    r.patch = patch;
+    if (r.kind === "edit") {
+      const { x, y, ...style } = patch;
+      setTextInput((ti) => ({ ...ti, ...(x !== undefined && { x }), ...(y !== undefined && { y }), style: { ...ti.style, ...style } }));
+    } else setResizing({ id: r.id, patch });
   };
   const endResize = () => {
     const r = resizeRef.current;
     resizeRef.current = null;
     if (!r || r.kind === "edit") return;
-    const s = strokes.find((x) => x.id === r.id);
-    if (s && r.w && r.w !== s.w) updateStroke(s, { w: r.w });
     setResizing(null);
+    const s = strokes.find((x) => x.id === r.id);
+    if (!s || !r.patch) return;
+    const next = { ...s, ...r.patch };
+    if ("h" in r.patch) next.h = fitHeight(next);
+    const after = {};
+    ["x", "y", "w", "h"].forEach((key) => { if (key in r.patch && (next[key] ?? null) !== (s[key] ?? null)) after[key] = next[key]; });
+    if (Object.keys(after).length) updateStroke(s, after);
   };
-  const resizeHandle = (box, kind) => (
-    <div role="slider" aria-label={t('whiteboard.format.resize')} title={t('whiteboard.format.resize')} aria-valuenow={Math.round(box.w)}
-      onPointerDown={(e) => startResize(e, kind)} onPointerMove={moveResize} onPointerUp={endResize} onPointerCancel={endResize}
-      onMouseDown={(e) => e.preventDefault()}
-      className="absolute z-[45] w-3.5 h-8 ml-1 -translate-y-1/2 rounded-full bg-white border-2 border-indigo-500 shadow cursor-ew-resize touch-none"
-      style={{ left: `${(Math.min(box.x + box.w, CANVAS_WIDTH - 12) / CANVAS_WIDTH) * 100}%`, top: `${((box.y + box.h / 2) / CANVAS_HEIGHT) * 100}%` }} />
-  );
+  const HANDLES = [
+    ["nw", 0, 0], ["n", 50, 0], ["ne", 100, 0], ["e", 100, 50],
+    ["se", 100, 100], ["s", 50, 100], ["sw", 0, 100], ["w", 0, 50],
+  ];
+  const HANDLE_CURSOR = { n: "cursor-ns-resize", s: "cursor-ns-resize", e: "cursor-ew-resize", w: "cursor-ew-resize", nw: "cursor-nwse-resize", se: "cursor-nwse-resize", ne: "cursor-nesw-resize", sw: "cursor-nesw-resize" };
+  // frame : cadre affiché (en unités du tableau) ; padPx : marge en pixels d'écran autour du cadre
+  const resizeHandles = (frame, kind, padPx = 0) => {
+    const screenW = frame.w * scale + 2 * padPx, screenH = frame.h * scale + 2 * padPx;
+    return (
+      <div aria-hidden="true" className="absolute z-[55] pointer-events-none"
+        style={{
+          left: `calc(${(frame.x / CANVAS_WIDTH) * 100}% - ${padPx}px)`, top: `calc(${(frame.y / CANVAS_HEIGHT) * 100}% - ${padPx}px)`,
+          width: `calc(${(frame.w / CANVAS_WIDTH) * 100}% + ${2 * padPx}px)`, height: `calc(${(frame.h / CANVAS_HEIGHT) * 100}% + ${2 * padPx}px)`,
+        }}>
+        {HANDLES.map(([edge, left, top]) => {
+          // Cadre petit à l'écran : seulement les coins (les poignées du milieu se chevaucheraient)
+          if ((edge === "n" || edge === "s") && screenW < 44) return null;
+          if ((edge === "e" || edge === "w") && screenH < 30) return null;
+          return (
+            <div key={edge} data-handle={edge} title={t('whiteboard.format.resize')}
+              onPointerDown={(e) => startResize(e, kind, edge)} onPointerMove={moveResize} onPointerUp={endResize} onPointerCancel={endResize}
+              onLostPointerCapture={endResize} onMouseDown={(e) => e.preventDefault()}
+              className={`absolute w-6 h-6 -ml-3 -mt-3 flex items-center justify-center pointer-events-auto touch-none ${HANDLE_CURSOR[edge]}`}
+              style={{ left: `${left}%`, top: `${top}%` }}>
+              <span className="w-2.5 h-2.5 rounded-[3px] bg-white border-2 border-indigo-500 shadow-sm" />
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
   const deleteSelected = () => {
     if (!selected) return;
     removeStroke(selected);
@@ -942,7 +1144,8 @@ export default function Whiteboard() {
       for (const file of accepted) {
         if (isPdf(file)) {
           if (!pdfjs) {
-            const [lib, worker] = await Promise.all([import("pdfjs-dist"), import("pdfjs-dist/build/pdf.worker.min.mjs?url")]);
+            // Version « legacy » : fonctionne aussi sur les navigateurs un peu anciens (Safari < 17.4…)
+            const [lib, worker] = await Promise.all([import("pdfjs-dist/legacy/build/pdf.min.mjs"), import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url")]);
             lib.GlobalWorkerOptions.workerSrc = worker.default;
             pdfjs = lib;
           }
@@ -997,7 +1200,17 @@ export default function Whiteboard() {
       toast.success(t(truncated ? 'whiteboard.pdf.truncated' : 'whiteboard.pdf.done', { count: done }));
     } catch (error) {
       console.error("Import :", error);
-      toast.error(t('whiteboard.import.error'));
+      // Cause précise plutôt qu'un message générique (et le code, pour nous aider à corriger)
+      const code = String(error?.code || error?.name || "");
+      const reason =
+        error?.name === "PasswordException" ? 'whiteboard.import.errors.password'
+        : error?.name === "InvalidPDFException" || error?.name === "FormatError" ? 'whiteboard.import.errors.invalid'
+        : code === "storage/unauthorized" || code === "permission-denied" ? 'whiteboard.import.errors.denied'
+        : code === "storage/quota-exceeded" ? 'whiteboard.import.errors.quota'
+        : /network|retry-limit|unavailable|canceled/i.test(code) || !navigator.onLine ? 'whiteboard.import.errors.network'
+        : error instanceof TypeError ? 'whiteboard.import.errors.browser'
+        : null;
+      toast.error(reason ? t(reason) : t('whiteboard.import.error'), { description: code ? t('whiteboard.import.errors.code', { code }) : undefined });
     } finally {
       setImporting(null);
       if (pdfInputRef.current) pdfInputRef.current.value = "";
@@ -1016,13 +1229,13 @@ export default function Whiteboard() {
   // Cadre de l'élément sélectionné (en % du tableau, pour suivre le redimensionnement)
   let shownSelected = selected && selected.id !== editingId
     ? (moving && moving.id === selected.id ? translated(selected, moving.dx, moving.dy) : selected) : null;
-  if (shownSelected && resizing?.id === shownSelected.id) shownSelected = { ...shownSelected, w: resizing.w };
+  if (shownSelected && resizing?.id === shownSelected.id) shownSelected = { ...shownSelected, ...resizing.patch };
   const selBox = shownSelected ? boxOf(shownSelected) : null;
   const pct = (v, total) => `${(v / total) * 100}%`;
   // Zone de saisie : mise en page calculée comme celle du texte final
   const editorStyle = textInput.visible ? (textInput.style || newTextStyle()) : null;
   const editorLayout = editorStyle ? layoutText({ ...editorStyle, text: textInput.text || t('whiteboard.textPlaceholder') }) : null;
-  const editorBox = editorStyle ? { x: textInput.x, y: textInput.y, w: editorLayout.width, h: editorLayout.height } : null;
+  const editorBox = editorStyle ? { x: textInput.x, y: textInput.y, w: editorStyle.w || editorLayout.width + editorStyle.fontSize * 0.6, h: editorLayout.boxHeight } : null;
   // Saisie en 16 px au moins (sinon l'iPhone zoome), ramenée à la bonne taille par la mise à l'échelle
   const editorK = editorStyle ? Math.min(1, editorStyle.fontSize / 16) : 1;
   // Taille et couleur affichées dans la barre : celles du texte (en cours, sélectionné ou prochain), sinon de l'élément sélectionné
@@ -1075,6 +1288,18 @@ export default function Whiteboard() {
           <Button variant="ghost" size="icon" onClick={deletePage} disabled={pageCount <= 1} aria-label={t('whiteboard.deletePage')} title={t('whiteboard.deletePage')} className="rounded-xl h-9 w-9 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 disabled:text-gray-400">
             <FileMinus className="w-4 h-4" />
           </Button>
+          {/* Zoom (aussi : pincer à deux doigts, Ctrl + molette) */}
+          <span aria-hidden="true" className="w-px h-5 bg-gray-200 dark:bg-ink-700 mx-0.5" />
+          <Button variant="ghost" size="icon" onClick={() => zoomBy(1 / 1.25)} disabled={zoom <= ZOOM_MIN} aria-label={t('whiteboard.zoom.out')} title={t('whiteboard.zoom.out')} className="rounded-xl h-9 w-9">
+            <ZoomOut className="w-4 h-4" />
+          </Button>
+          <button type="button" onClick={() => zoomBy(1 / zoom)} disabled={zoom === 1} aria-label={t('whiteboard.zoom.reset')} title={t('whiteboard.zoom.reset')}
+            className="text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300 w-11 h-9 rounded-xl hover:bg-gray-100 dark:hover:bg-ink-800 disabled:hover:bg-transparent">
+            {Math.round(zoom * 100)} %
+          </button>
+          <Button variant="ghost" size="icon" onClick={() => zoomBy(1.25)} disabled={zoom >= ZOOM_MAX} aria-label={t('whiteboard.zoom.in')} title={t('whiteboard.zoom.in')} className="rounded-xl h-9 w-9">
+            <ZoomIn className="w-4 h-4" />
+          </Button>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
@@ -1100,15 +1325,17 @@ export default function Whiteboard() {
       </div>
 
       {/* ZONE DE DESSIN : le tableau tient en entier entre l'en-tête et la barre d'outils */}
-      <div ref={areaRef} className="flex-1 min-h-0 flex justify-center items-center px-3 pt-3 pb-36 sm:pb-24 md:px-8 md:pt-6 md:pb-28 relative">
-        <div className={`relative shrink-0 shadow-2xl rounded-xl ring-1 ring-gray-200 dark:ring-ink-700 overflow-hidden ${background ? "bg-white" : "bg-white dark:bg-ink-900"}`}
-             style={{ width: fitWidth ? `${fitWidth}px` : "100%", maxWidth: `${CANVAS_WIDTH}px` }}>
+      <div ref={areaRef} className="flex-1 min-h-0 px-3 pt-3 pb-36 sm:pb-24 md:px-8 md:pt-4 md:pb-24 relative">
+        {/* Zone qui défile quand le tableau est zoomé (m-auto : centré tant qu'il tient à l'écran) */}
+        <div ref={scrollRef} className={`absolute inset-0 flex px-3 pt-3 pb-36 sm:pb-24 md:px-8 md:pt-4 md:pb-24 ${zoom > 1 ? "overflow-auto overscroll-contain" : "overflow-hidden"}`}>
+        <div ref={boardRef} className={`relative m-auto shrink-0 shadow-2xl rounded-xl ring-1 ring-gray-200 dark:ring-ink-700 overflow-hidden ${background ? "bg-white" : "bg-white dark:bg-ink-900"}`}
+             style={{ width: fitWidth ? `${fitWidth * zoom}px` : "100%", maxWidth: zoom > 1 ? "none" : `${CANVAS_WIDTH}px` }}>
           {/* Fond de la page (PDF ou photo importés), sous le dessin : la gomme ne l'efface pas */}
           {background && <img src={background} alt="" draggable={false} className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none" />}
           <canvas
             ref={canvasRef}
-            width={CANVAS_WIDTH}
-            height={CANVAS_HEIGHT}
+            width={Math.round(CANVAS_WIDTH * res)}
+            height={Math.round(CANVAS_HEIGHT * res)}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerEnd}
@@ -1133,7 +1360,7 @@ export default function Whiteboard() {
             <>
               <div aria-hidden="true" className="absolute pointer-events-none rounded-md border-2 border-dashed border-indigo-500 z-30"
                 style={{ left: pct(selBox.x - 6, CANVAS_WIDTH), top: pct(selBox.y - 6, CANVAS_HEIGHT), width: pct(selBox.w + 12, CANVAS_WIDTH), height: pct(selBox.h + 12, CANVAS_HEIGHT) }} />
-              {selected.tool === "text" && !moving && resizeHandle(selBox, "selection")}
+              {selected.tool === "text" && !moving && resizeHandles({ x: selBox.x - 6, y: selBox.y - 6, w: selBox.w + 12, h: selBox.h + 12 }, "selection")}
               {!moving && !resizing && (
                 <div className="absolute z-40 flex gap-1 rounded-xl bg-white dark:bg-ink-900 shadow-lg ring-1 ring-gray-200 dark:ring-ink-700 p-1 select-none"
                   style={{
@@ -1189,7 +1416,7 @@ export default function Whiteboard() {
                   transform: `scale(${scale * editorK})`,
                   transformOrigin: "0 0",
                   width: `${(editorStyle.w || editorLayout.width + editorStyle.fontSize * 0.6) / editorK}px`,
-                  height: `${editorLayout.height / editorK}px`,
+                  height: `${editorLayout.boxHeight / editorK}px`,
                   font: fontOf({ ...editorStyle, fontSize: editorStyle.fontSize / editorK }),
                   lineHeight: LINE_HEIGHT,
                   textAlign: editorStyle.align,
@@ -1209,9 +1436,10 @@ export default function Whiteboard() {
                   zIndex: 50,
                 }}
               />
-              {resizeHandle(editorBox, "edit")}
+              {resizeHandles(editorBox, "edit", 5)}
             </>
           )}
+        </div>
         </div>
 
         {/* BARRE DE MISE EN FORME DU TEXTE : visible pendant la saisie, sur un texte sélectionné, ou
@@ -1307,6 +1535,15 @@ export default function Whiteboard() {
               label={t(fmt.w ? 'whiteboard.format.autoWidth' : 'whiteboard.format.fixedWidth')}>
               <WrapText className="w-4 h-4" />
             </FmtButton>
+            {textInput.visible && (
+              <>
+                <FmtSep />
+                {/* Supprimer le texte en cours (sans repasser par l'outil Sélection) */}
+                <FmtButton onClick={deleteEditingText} label={t('whiteboard.selection.delete')}>
+                  <Trash2 className="w-4 h-4 text-red-600 dark:text-red-400" />
+                </FmtButton>
+              </>
+            )}
             {textInput.visible && (
               <FmtButton wide onClick={finalizeText} label={t('whiteboard.format.done')}>
                 <Check className="w-4 h-4 text-indigo-600 dark:text-indigo-300" /><span className="text-sm font-semibold hidden sm:inline">{t('whiteboard.format.done')}</span>

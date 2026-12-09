@@ -538,6 +538,7 @@ export default {
           match: "compatible",
           subjects: ["Analyse", "Probabilités", "Python"],
           contact: "Contacter",
+          example: "Exemple",
           chat1: "On attaque les intégrales ce soir ?",
           chat2: "Carrément ! 18 h sur le tableau blanc 🙌",
           session: "Révision d'analyse",
@@ -1358,7 +1359,7 @@ export default {
           noHighlight: "Sans surlignage",
           fixedWidth: "Cadre de largeur fixe (retour à la ligne automatique)",
           autoWidth: "Largeur automatique (une ligne par paragraphe)",
-          resize: "Faire glisser pour changer la largeur du cadre",
+          resize: "Faire glisser pour agrandir ou rétrécir le cadre",
           done: "Terminé"
         },
         selection: {
@@ -1371,6 +1372,7 @@ export default {
         prevPage: "Page précédente",
         nextPage: "Page suivante",
         addPage: "Ajouter une page",
+        zoom: { in: "Zoomer (ou pincer à deux doigts)", out: "Dézoomer", reset: "Voir le tableau entier" },
         deletePage: "Supprimer cette page",
         deletePageConfirm: "Supprimer la page {{page}} et tout ce qu'elle contient ? Les pages suivantes remontent d'un cran.",
         pageDeleted: "Page {{page}} supprimée",
@@ -1384,7 +1386,16 @@ export default {
           unsupported: "« {{name}} » : format non pris en charge. Importe un PDF ou une image (JPG, PNG…).",
           imageTooBig: "« {{name}} » : image trop lourde (25 Mo maximum).",
           unreadable: "« {{name}} » : cette image n'a pas pu être lue. Enregistre-la en JPG ou PNG et réessaie.",
-          error: "L'import n'a pas pu se terminer. Réessaie."
+          error: "L'import n'a pas pu se terminer. Réessaie.",
+          errors: {
+            password: "Ce PDF est protégé par un mot de passe : enregistre-le sans protection, puis importe-le.",
+            invalid: "Ce fichier PDF est abîmé ou illisible. Ouvre-le et enregistre-le à nouveau en PDF.",
+            denied: "L'envoi du fichier a été refusé. Déconnecte-toi puis reconnecte-toi, et réessaie.",
+            quota: "Espace de stockage plein pour le moment. Réessaie plus tard.",
+            network: "La connexion a été coupée pendant l'envoi. Vérifie ta connexion et réessaie.",
+            browser: "Ton navigateur ne sait pas lire ce PDF. Mets-le à jour ou essaie avec un autre navigateur.",
+            code: "Détail : {{code}}"
+          }
         },
         pdf: {
           import: "Importer un PDF",

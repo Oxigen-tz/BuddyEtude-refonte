@@ -25,7 +25,7 @@
       "destination": "/reviser/:slug/index.html"
     },
     {
-      "source": "/((?!sitemap.xml|robots.txt|assets/).*)",
+      "source": "/((?:[Hh][Oo][Mm][Ee]|[Pp][Rr][Oo][Ff][Ii][Ll][Ee]|[Ss][Ee][Aa][Rr][Cc][Hh]|[Dd][Aa][Ss][Hh][Bb][Oo][Aa][Rr][Dd]|[Mm][Ee][Ss][Ss][Aa][Gg][Ee][Ss]|[Ss][Ee][Ss][Ss][Ii][Oo][Nn][Ss]|[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss]|[Ww][Hh][Ii][Tt][Ee][Bb][Oo][Aa][Rr][Dd]|[Ll][Ee][Gg][Aa][Ll]|[Pp][Rr][Ii][Vv][Aa][Cc][Yy]|[Aa][Bb][Oo][Uu][Tt]|[Aa][Dd][Mm][Ii][Nn]|[Gg][Rr][Oo][Uu][Pp][Ss]|[Ee][Tt][Aa][Bb][Ll][Ii][Ss][Ss][Ee][Mm][Ee][Nn][Tt][Ss]|[Cc][Aa][Ll][Ll]|[Ss][Tt][Uu][Dd][Ee][Nn][Tt]|[Rr][Ee][Vv][Ii][Ss][Ee][Rr])(?:/.*)?)",
       "destination": "/index.html"
     }
   ],

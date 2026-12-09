@@ -153,7 +153,7 @@ export default function HowItWorks() {
   }
 
   return (
-    <section id="how" ref={ref} className="relative h-[320vh] scroll-mt-0">
+    <section id="how" ref={ref} className="relative h-[220vh] scroll-mt-0">
       <div className="sticky top-0 h-[100svh] flex items-center overflow-hidden">
         <div className="absolute right-0 top-1/2 -translate-y-1/2 w-[50vw] h-[50vw] max-w-[640px] max-h-[640px] rounded-full bg-brand-600/20 blur-[120px]" />
         <div className="relative w-full max-w-6xl mx-auto px-4 sm:px-6 grid lg:grid-cols-2 gap-6 lg:gap-16 items-center">

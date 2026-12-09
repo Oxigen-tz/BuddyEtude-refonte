@@ -14,6 +14,8 @@ import Home from './pages/Home';
 // elle utilise Firebase et n'est jamais affichée aux visiteurs des pages publiques.
 const __Layout = lazy(() => import('./Layout.jsx'));
 
+// Nouvelle page : l'ajouter aussi à la réécriture des pages de l'appli dans vercel.json
+// (sinon son adresse renvoie la page 404 en production).
 export const PAGES = {
     "Home": Home,
     "Profile": lazy(() => import('./pages/Profile')),

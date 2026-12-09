@@ -341,7 +341,7 @@ service cloud.firestore {
         function isText() { return resource.data.get('tool', '') == 'text'; }
         allow update: if isBoardMember() && notBanned() && boardActive()
           && onlyChanges(['x', 'y', 'page', 'points', 'text', 'color', 'fontSize', 'width',
-                          'fontFamily', 'bold', 'italic', 'underline', 'align', 'w', 'highlight'])
+                          'fontFamily', 'bold', 'italic', 'underline', 'align', 'w', 'h', 'highlight'])
           && request.resource.data.get('page', 0) is int
           && request.resource.data.get('page', 0) >= 0 && request.resource.data.get('page', 0) < 200
           && (!changed().hasAny(['x', 'y'])
@@ -360,8 +360,8 @@ service cloud.firestore {
             || (request.resource.data.width is number && request.resource.data.width >= 1 && request.resource.data.width <= 100))
           && (!changed().hasAny(['color'])
             || (request.resource.data.color is string && request.resource.data.color.size() <= 32))
-          // Mise en forme d'un texte (police, gras, italique, souligné, alignement, largeur du cadre, surlignage)
-          && (!changed().hasAny(['fontFamily', 'bold', 'italic', 'underline', 'align', 'w', 'highlight']) || isText())
+          // Mise en forme d'un texte (police, gras, italique, souligné, alignement, largeur et hauteur du cadre, surlignage)
+          && (!changed().hasAny(['fontFamily', 'bold', 'italic', 'underline', 'align', 'w', 'h', 'highlight']) || isText())
           && (!changed().hasAny(['fontFamily']) || request.resource.data.fontFamily in ['sans', 'serif', 'mono', 'hand'])
           && (!changed().hasAny(['bold']) || request.resource.data.bold == null || request.resource.data.bold is bool)
           && (!changed().hasAny(['italic']) || request.resource.data.italic is bool)
@@ -369,6 +369,9 @@ service cloud.firestore {
           && (!changed().hasAny(['align']) || request.resource.data.align in ['left', 'center', 'right'])
           && (!changed().hasAny(['w']) || request.resource.data.w == null
             || (request.resource.data.w is number && request.resource.data.w >= 20 && request.resource.data.w <= 1200))
+          // h = hauteur minimale du cadre (null : hauteur du texte)
+          && (!changed().hasAny(['h']) || request.resource.data.h == null
+            || (request.resource.data.h is number && request.resource.data.h >= 10 && request.resource.data.h <= 800))
           && (!changed().hasAny(['highlight']) || request.resource.data.highlight == null
             || (request.resource.data.highlight is string && request.resource.data.highlight.size() <= 32));
       }

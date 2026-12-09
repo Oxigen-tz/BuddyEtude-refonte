@@ -538,6 +538,7 @@ export default {
           match: "match",
           subjects: ["Calculus", "Probability", "Python"],
           contact: "Contact",
+          example: "Example",
           chat1: "Shall we tackle integrals tonight?",
           chat2: "Absolutely! 6 pm on the whiteboard 🙌",
           session: "Calculus revision",
@@ -1357,7 +1358,7 @@ export default {
           noHighlight: "No highlight",
           fixedWidth: "Fixed-width box (automatic line wrap)",
           autoWidth: "Automatic width (one line per paragraph)",
-          resize: "Drag to change the box width",
+          resize: "Drag to enlarge or shrink the box",
           done: "Done"
         },
         selection: {
@@ -1371,6 +1372,7 @@ export default {
         prevPage: "Previous page",
         nextPage: "Next page",
         addPage: "Add a page",
+        zoom: { in: "Zoom in (or pinch with two fingers)", out: "Zoom out", reset: "Fit the whole board" },
         deletePage: "Delete this page",
         deletePageConfirm: "Delete page {{page}} and everything on it? The following pages move up one.",
         pageDeleted: "Page {{page}} deleted",
@@ -1384,7 +1386,16 @@ export default {
           unsupported: "“{{name}}”: unsupported format. Import a PDF or an image (JPG, PNG…).",
           imageTooBig: "“{{name}}”: image too large (25 MB max).",
           unreadable: "“{{name}}”: this image couldn't be read. Save it as JPG or PNG and try again.",
-          error: "The import couldn't finish. Please try again."
+          error: "The import couldn't finish. Please try again.",
+          errors: {
+            password: "This PDF is password-protected: save it without protection, then import it.",
+            invalid: "This PDF file is damaged or unreadable. Open it and save it again as a PDF.",
+            denied: "The upload was refused. Sign out, sign back in and try again.",
+            quota: "Storage is full for now. Please try again later.",
+            network: "The connection dropped during the upload. Check your connection and try again.",
+            browser: "Your browser can't read this PDF. Update it or try another browser.",
+            code: "Details: {{code}}"
+          }
         },
         pdf: {
           import: "Import a PDF",

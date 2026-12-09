@@ -126,7 +126,11 @@ export async function firestoreTests(env, t) {
   await t("texte : police inconnue refusée", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { fontFamily: "Papyrus" })));
   await t("texte : alignement invalide refusé", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { align: "justify-all" })));
   await t("texte : cadre trop étroit refusé", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { w: 2 })));
-  await t("trait : pas de mise en forme de texte sur un dessin", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", stroke.id), { bold: true })));
+  await t("texte : cadre agrandi par la gauche et vers le bas (x, w, h)", assertSucceeds(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { x: 250, w: 450, h: 300 })));
+  await t("texte : retour à la hauteur auto", assertSucceeds(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { h: null })));
+  await t("texte : hauteur de cadre absurde refusée", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { h: 5000 })));
+  await t("trait : pas de hauteur de cadre sur un dessin", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", stroke.id), { h: 100 })));
+  await t("trait : pas de mise en forme de texte sur un dessin",assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", stroke.id), { bold: true })));
   await t("texte : vide refusé", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { text: "" })));
   await t("texte : taille absurde refusée", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { fontSize: 5000 })));
   await t("texte : type d'élément non modifiable", assertFails(updateDoc(doc(b, "whiteboards", pair, "strokes", txt.id), { tool: "pen" })));

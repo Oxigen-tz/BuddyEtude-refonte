@@ -76,9 +76,9 @@ export default function HeroSection() {
 
         {/* Orbi, la mascotte des vidéos (image fixe tirée du projet video/, Orbi-site-content) */}
         <img src="/orbi/orbi-content.webp" alt="" aria-hidden="true" width="522" height="344" decoding="async"
-          className="pointer-events-none select-none absolute -right-1 -top-3 sm:top-2 sm:right-[2%] lg:right-[4%] w-16 sm:w-28 lg:w-36 rotate-[8deg] drop-shadow-[0_12px_30px_rgba(124,92,255,0.45)] animate-float" />
+          className="pointer-events-none select-none absolute -right-1 -top-9 sm:-top-4 sm:-right-2 lg:-right-12 lg:-top-6 w-12 sm:w-24 lg:w-32 rotate-[8deg] drop-shadow-[0_12px_30px_rgba(124,92,255,0.45)] animate-float" />
 
-        <h1 className="mt-7 font-display text-[2.9rem] leading-[0.98] sm:text-7xl lg:text-[6.2rem] font-extrabold tracking-[-0.04em] text-white">
+        <h1 className="mt-7 font-display text-[2.9rem] leading-[0.98] sm:text-7xl lg:text-[6.2rem] font-extrabold tracking-[-0.03em] text-white">
           {/* Vrais espaces entre les mots animés : sans eux, les moteurs lisaient le titre d'un seul bloc */}
           {words.map((x, i) => (
             <React.Fragment key={i}>
@@ -126,7 +126,9 @@ export default function HeroSection() {
         </motion.ul>
 
         {/* Téléphone : le haut d'une vraie carte de binôme dépasse sous les boutons, pour montrer le produit */}
-        <div className="sm:hidden mt-8 -mb-4 mx-auto max-w-sm rounded-2xl bg-white/[0.07] border border-white/15 p-4 text-left shadow-lift" aria-hidden="true">
+        <div className="relative sm:hidden mt-8 -mb-4 mx-auto max-w-sm rounded-2xl bg-white/[0.07] border border-white/15 p-4 text-left shadow-lift" aria-hidden="true">
+          {/* Carte de démonstration : signalée comme exemple, pour ne pas passer pour un vrai profil */}
+          <span className="absolute -top-2.5 left-4 rounded-full bg-ink-950 border border-white/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/60">{t("landing.mock.example")}</span>
           <div className="flex items-center gap-3">
             <span className="relative w-12 h-12 rounded-xl bg-gradient-to-br from-coral-400 to-purple-500 text-white text-sm font-bold flex items-center justify-center shrink-0">
               LM<BadgeCheck className="absolute -bottom-1 -right-1 w-4 h-4 text-sky-400 fill-ink-900" />
@@ -137,7 +139,7 @@ export default function HeroSection() {
             </div>
             <span className="shrink-0 h-9 px-3 rounded-xl bg-white text-gray-900 text-xs font-bold flex items-center">{t("landing.mock.contact")}</span>
           </div>
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
             <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-lime-300/10 border-lime-300/30 text-lime-200">{t("buddyCard.match.subjects", { count: 3 })}</span>
             <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-white/[0.06] border-white/10 text-white/75">{t("buddyCard.match.level")}</span>
           </div>

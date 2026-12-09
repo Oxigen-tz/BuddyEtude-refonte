@@ -141,6 +141,11 @@ export default function seoPlugin() {
         fs.writeFileSync(file, pageHtml(template, route));
       }
       fs.writeFileSync(path.join(outDir, "sitemap.xml"), sitemap());
+      // Adresse inconnue : Vercel sert 404.html avec un vrai code 404 (seules les pages de
+      // l'appli, listées dans vercel.json, renvoient vers index.html). L'appli y affiche sa page 404.
+      fs.writeFileSync(path.join(outDir, "404.html"), template
+        .replace(/<title>[^<]*<\/title>/, "<title>Page introuvable · BuddyEtude</title>")
+        .replace("</head>", '  <meta name="robots" content="noindex" />\n  </head>'));
     },
   };
 }
