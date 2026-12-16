@@ -146,11 +146,11 @@ export default function Groups() {
           <form onSubmit={createGroup} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="group-name">{t("groups.name")}</Label>
-              <Input id="group-name" required maxLength={60} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={t("groups.namePlaceholder")} className="rounded-xl" />
+              <Input id="group-name" autoCapitalize="sentences" required maxLength={60} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={t("groups.namePlaceholder")} className="rounded-xl" />
             </div>
             <div className="space-y-2">
               <Label htmlFor="group-subject">{t("groups.subject")}</Label>
-              <Input id="group-subject" maxLength={60} value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} placeholder={t("groups.subjectPlaceholder")} className="rounded-xl" />
+              <Input id="group-subject" autoCapitalize="sentences" maxLength={60} value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} placeholder={t("groups.subjectPlaceholder")} className="rounded-xl" />
             </div>
             <DialogFooter>
               <Button type="submit" disabled={creating || !form.name.trim()} className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white">
@@ -328,7 +328,7 @@ function GroupView({ group, user, onBack, t, lang }) {
       </div>
 
       <form onSubmit={send} className="p-3 border-t border-gray-100 dark:border-ink-700 flex gap-2">
-        <Input value={text} onChange={(e) => setText(e.target.value)} maxLength={4000} placeholder={t("groups.inputPlaceholder")} aria-label={t("groups.inputPlaceholder")} className="rounded-xl" />
+        <Input value={text} onChange={(e) => setText(e.target.value)} maxLength={4000} autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="send" placeholder={t("groups.inputPlaceholder")} aria-label={t("groups.inputPlaceholder")} className="rounded-xl" />
         <Button type="submit" disabled={!text.trim()} className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white" aria-label={t("groups.send")}>
           <Send className="w-4 h-4" />
         </Button>

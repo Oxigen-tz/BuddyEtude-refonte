@@ -1328,7 +1328,7 @@ export default {
           profileVisibility: "Profile visibility",
           profileVisibilityDesc: "Allow other students to find you through search.",
           readReceipts: "Read receipts",
-          readReceiptsDesc: "Your study buddy sees when you have read their messages (purple ✓✓). If you turn this off, you won’	 see when they read yours either.",
+          readReceiptsDesc: "Your study buddy sees when you have read their messages (blue ✓✓). If you turn this off, you won’t see when they read yours either.",
           emailNotifs: "Email notifications",
           emailNotifsDesc: "New request, accepted request, new session and reminders. Messages are not sent by email (turn on notifications to be alerted).",
           push: "Notifications on this device",

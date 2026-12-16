@@ -1480,6 +1480,7 @@ export default function Whiteboard() {
                 rows={1}
                 wrap={editorStyle.w ? "soft" : "off"}
                 spellCheck
+                autoCapitalize="sentences"
                 enterKeyHint="enter"
                 onChange={(e) => setTextInput((ti) => ({ ...ti, text: e.target.value }))}
                 onBlur={() => { if (!skipBlurRef.current) finalizeText(); }}

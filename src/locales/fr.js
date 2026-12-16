@@ -1328,7 +1328,7 @@ export default {
           profileVisibility: "Visibilité du profil",
           profileVisibilityDesc: "Permettre aux autres étudiants de te trouver dans la recherche.",
           readReceipts: "Confirmations de lecture",
-          readReceiptsDesc: "Ton binôme voit quand tu as lu ses messages (✓✓ violet). Si tu les désactives, tu ne vois plus non plus quand il lit les tiens.",
+          readReceiptsDesc: "Ton binôme voit quand tu as lu ses messages (✓✓ bleu). Si tu les désactives, tu ne vois plus non plus quand il lit les tiens.",
           emailNotifs: "Notifications par e-mail",
           emailNotifsDesc: "Nouvelle demande, demande acceptée, nouvelle session et rappels. Les messages ne sont pas envoyés par e-mail (active les notifications pour être prévenu).",
           push: "Notifications sur cet appareil",

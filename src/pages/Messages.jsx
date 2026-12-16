@@ -49,7 +49,8 @@ const PAGE_SIZE = 50;
 const getInitial = (name) => (name?.trim()?.[0] || "?").toUpperCase();
 
 // Accusé de réception d'un message envoyé, comme sur WhatsApp :
-// 🕓 en cours d'envoi · ✓ envoyé · ✓✓ distribué (l'appli du destinataire l'a reçu) · ✓✓ violet = lu.
+// 🕓 en cours d'envoi · ✓ envoyé · ✓✓ gris distribué (l'appli du destinataire l'a reçu) · ✓✓ bleu = lu
+// (bleu vif et plus épais : le violet foncé de départ se distinguait mal du gris).
 // Les anciens messages n'ont pas undeliveredBy : ✓ s'ils ne sont pas lus, ✓✓ lu sinon.
 // showRead = false (l'un des deux a désactivé les confirmations de lecture) : « lu » s'affiche comme « distribué ».
 function messageStatus(msg, recipientUid, showRead = true) {
@@ -63,8 +64,8 @@ const MessageTick = ({ status, t }) => {
   const label = t(`messages.status.${status}`);
   const Icon = status === "sending" ? Clock : status === "sent" ? Check : CheckCheck;
   return (
-    <span role="img" aria-label={label} title={label} className={status === "read" ? "text-brand-600 dark:text-brand-300" : "text-gray-400 dark:text-gray-500"}>
-      <Icon className={status === "sending" ? "w-3 h-3" : "w-4 h-4"} strokeWidth={2.4} />
+    <span role="img" aria-label={label} title={label} className={status === "read" ? "text-sky-600 dark:text-sky-400" : "text-gray-400 dark:text-gray-500"}>
+      <Icon className={status === "sending" ? "w-3 h-3" : "w-4 h-4"} strokeWidth={status === "read" ? 3 : 2.2} />
     </span>
   );
 };
@@ -537,7 +538,7 @@ export default function Messages() {
                                 value={editMessageText} 
                                 onChange={(e) => setEditMessageText(e.target.value)}
                                 onKeyDown={(e) => e.key === "Enter" && handleSaveEdit(msg.id)}
-                                autoFocus
+                                autoFocus autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="done"
                                 className="bg-white/20 text-white outline-none rounded-lg px-3 py-1 w-full text-sm placeholder-white/50"
                               />
                               <button onClick={() => handleSaveEdit(msg.id)} aria-label={t('messages.saveEdit')} className="p-1.5 hover:bg-white/20 rounded-full transition-colors"><Check className="w-4 h-4" /></button>
@@ -581,6 +582,8 @@ export default function Messages() {
                   <Input 
                     value={newMessage} 
                     onChange={(e) => setNewMessage(e.target.value)} 
+                    // Majuscule en début de phrase et correcteur sur les claviers de téléphone
+                    autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="send"
                     placeholder={t('messages.inputPlaceholder', { name: activeChat.name })} 
                     className="h-12 rounded-xl bg-gray-50 dark:bg-ink-800 dark:text-gray-100 dark:placeholder-gray-500 border-transparent flex-1 text-base px-5 focus-visible:ring-indigo-500/50" 
                   />
