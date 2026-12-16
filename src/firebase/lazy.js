@@ -17,8 +17,9 @@ export function loadFirebase() {
       import("firebase/auth"),
       import("firebase/firestore"),
       import("./services"),
-    ]).then(([config, authSdk, firestore, services]) => ({
-      auth: config.auth, db: config.db, authSdk, firestore, services,
+      import("./sessionGuard"),
+    ]).then(([config, authSdk, firestore, services, sessionGuard]) => ({
+      auth: config.auth, db: config.db, authSdk, firestore, services, sessionGuard,
     })).catch((error) => {
       promise = null; // on pourra réessayer
       throw error;

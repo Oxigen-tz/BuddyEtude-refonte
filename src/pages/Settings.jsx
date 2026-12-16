@@ -6,6 +6,7 @@ import { reauthenticateWithPopup, reauthenticateWithCredential, EmailAuthProvide
 import { privateSettingsRef } from "../firebase/services";
 import { httpsCallable } from "firebase/functions";
 import { pushStatus, enablePush, disablePush } from "@/lib/push";
+import { allowSessionRemoval } from "@/firebase/sessionGuard";
 import { unblockUser } from "@/hooks/useBlocks";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/AuthContext";
@@ -253,6 +254,7 @@ export default function Settings() {
       await deleteDoc(doc(db, "users", uid));
 
       // 5. Le compte de connexion lui-même
+      allowSessionRemoval(); // compte supprimé : la session enregistrée doit partir aussi
       await deleteUser(current);
       window.location.href = "/";
     } catch (error) {

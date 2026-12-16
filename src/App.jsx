@@ -11,6 +11,7 @@ import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 import Footer from '@/components/Footer';
 import PublicHeader from '@/components/PublicHeader';
 import LoginRequired from '@/components/LoginRequired';
+import ConnectionProblem from '@/components/ConnectionProblem';
 import { initTheme } from '@/lib/theme';
 import SeoManager from '@/components/SeoManager';
 import { lazy } from 'react';
@@ -26,7 +27,7 @@ const MainPage = (mainPageKey && Pages[mainPageKey]) || (() => null);
 const PUBLIC_PAGES = [mainPageKey, 'About', 'Legal', 'Privacy', 'Etablissements', 'Reviser'];
 
 const LayoutWrapper = ({ children, currentPageName }) => {
-  const { user, isLoadingAuth } = useAuth();
+  const { user, isLoadingAuth, connectionProblem } = useAuth();
   const isHome = currentPageName === mainPageKey;
   const isPublic = PUBLIC_PAGES.includes(currentPageName);
 
@@ -59,7 +60,7 @@ const LayoutWrapper = ({ children, currentPageName }) => {
   return (
     <div className={`min-h-screen flex flex-col transition-colors duration-300 ${isHome ? "dark bg-ink-950 text-white" : "bg-background text-gray-900 dark:text-gray-100"}`}>
       {!isHome && <PublicHeader />}
-      <div className={isHome ? "flex-1" : "flex-1 px-4"}>{isPublic ? children : <LoginRequired />}</div>
+      <div className={isHome ? "flex-1" : "flex-1 px-4"}>{isPublic ? children : connectionProblem ? <ConnectionProblem kind={connectionProblem} /> : <LoginRequired />}</div>
       <Footer />
     </div>
   );

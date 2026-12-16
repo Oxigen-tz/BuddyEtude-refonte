@@ -1,6 +1,24 @@
 import React, { createContext, useState, useContext, useEffect, useCallback, useRef } from 'react';
 import AuthDialog from '@/components/AuthDialog';
 import { loadFirebase, whenIdle, hasSessionHint, setSessionHint, isBot } from '@/firebase/lazy';
+import { reportIssue } from '@/lib/monitoring';
+
+// Session gardée après un échec de vérification (voir firebase/sessionGuard.js) : on recharge la
+// page pour réessayer, au plus 2 fois en 10 minutes ; ensuite, écran « Connexion impossible ».
+const RETRY_KEY = 'be_auth_retry';
+const RETRY_WINDOW_MS = 10 * 60 * 1000;
+const readRetries = () => {
+  try {
+    const r = JSON.parse(localStorage.getItem(RETRY_KEY) || 'null');
+    return r && Date.now() - r.t < RETRY_WINDOW_MS ? r : { n: 0, t: Date.now() };
+  } catch { return { n: 0, t: Date.now() }; }
+};
+const clearRetries = () => { try { localStorage.removeItem(RETRY_KEY); } catch { /* stockage indisponible */ } };
+const deviceInfo = () => ({
+  online: typeof navigator !== 'undefined' ? navigator.onLine : null,
+  standalone: typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true),
+  mobile: typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent),
+});
 
 const AuthContext = createContext();
 
@@ -38,14 +56,22 @@ export const AuthProvider = ({ children }) => {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   // Incrémenté à chaque connexion réussie : l'accueil s'en sert pour rediriger vers le tableau de bord
   const [loginCount, setLoginCount] = useState(0);
+  // Problème de connexion (et non une déconnexion) : 'load' = Firebase n'a pas pu se charger,
+  // 'session' = la session est gardée mais les serveurs de connexion échouent
+  const [connectionProblem, setConnectionProblem] = useState(null);
   const started = useRef(null);
 
   // Charge Firebase une seule fois et écoute l'état de connexion
   const start = useCallback(() => {
     if (!started.current) {
       started.current = loadFirebase().then((fb) => {
+        let firstState = true;
         fb.authSdk.onAuthStateChanged(fb.auth, (firebaseUser) => {
+          const atStartup = firstState;
+          firstState = false;
           if (firebaseUser) {
+            clearRetries();
+            setConnectionProblem(null);
             setSessionHint(true);
             setUser(toAppUser(firebaseUser));
             setIsAuthenticated(true);
@@ -56,6 +82,34 @@ export const AuthProvider = ({ children }) => {
               .then((snap) => setIsAdmin(snap.exists()))
               .catch(() => setIsAdmin(false));
           } else {
+            // Vérification échouée mais session gardée : on réessaie au lieu de déconnecter
+            const blocked = fb.sessionGuard.takeBlockedRemoval();
+            if (blocked) {
+              const retries = readRetries();
+              reportIssue('auth: vérification de session échouée, session gardée', {
+                code: blocked.code, status: blocked.status, endpoint: blocked.endpoint, attempt: retries.n + 1, ...deviceInfo(),
+              });
+              if (retries.n < 2) {
+                try { localStorage.setItem(RETRY_KEY, JSON.stringify({ n: retries.n + 1, t: retries.t })); } catch { /* stockage indisponible */ }
+                const reload = () => window.location.reload();
+                if (navigator.onLine === false) window.addEventListener('online', reload, { once: true });
+                else setTimeout(reload, 1500 * (retries.n + 1));
+                return; // l'écran de chargement reste affiché pendant la nouvelle tentative
+              }
+              setUser(null);
+              setIsAuthenticated(false);
+              setIsAdmin(false);
+              setConnectionProblem('session');
+              setIsLoadingAuth(false);
+              return;
+            }
+            // Connecté lors de la dernière visite, mais plus de session : on note pourquoi
+            if (atStartup && hasSessionHint()) {
+              const error = fb.sessionGuard.recentAuthError();
+              reportIssue(fb.sessionGuard.serverEndedSession() ? 'auth: session terminée par le serveur' : 'auth: session introuvable au démarrage', {
+                code: error?.code || 'NONE', status: error?.status ?? null, endpoint: error?.endpoint || '', ...deviceInfo(),
+              });
+            }
             setSessionHint(false);
             setUser(null);
             setIsAuthenticated(false);
@@ -68,6 +122,12 @@ export const AuthProvider = ({ children }) => {
         // Fichier introuvable après une mise en ligne, réseau coupé… : on laisse réessayer
         console.error("Chargement de Firebase impossible :", error);
         started.current = null;
+        // Connecté lors de la dernière visite ou page de l'appli : on ne fait pas croire à une
+        // déconnexion (écran « Connexion impossible pour le moment » avec Réessayer)
+        if (hasSessionHint() || !PUBLIC_PATH.test(window.location.pathname)) {
+          setConnectionProblem('load');
+          reportIssue('auth: chargement de Firebase impossible', { message: String(error?.message || error).slice(0, 200), ...deviceInfo() });
+        }
         setIsLoadingAuth(false);
         throw error;
       });
@@ -161,6 +221,8 @@ export const AuthProvider = ({ children }) => {
 
   const logout = async () => {
     const fb = await start();
+    fb.sessionGuard.allowSessionRemoval(); // déconnexion voulue : la session enregistrée part
+    clearRetries();
     await fb.authSdk.signOut(fb.auth);
     setSessionHint(false);
     window.location.href = "/"; // Pour nettoyer complètement l'état de l'app au logout
@@ -181,6 +243,7 @@ export const AuthProvider = ({ children }) => {
       isLoadingPublicSettings: false,
       isAdmin,
       authError,
+      connectionProblem,
       logout,
       loginWithGoogle,
       loginWithMicrosoft,

@@ -204,6 +204,11 @@ export default {
           nameRequired: "Indique ton prénom et ton nom.",
           generic: "La connexion a échoué. Réessaie."
         },
+        problemTitle: "Connexion à ton compte impossible pour le moment",
+        problemLoad: "Le site n'a pas pu se charger complètement (connexion Internet instable ?). Tu n'es pas déconnecté : réessaie dans un instant.",
+        problemSession: "Les serveurs de connexion ne répondent pas correctement. Tu n'es pas déconnecté : réessaie dans un instant. Si ça continue, reconnecte-toi.",
+        problemRetry: "Réessayer",
+        problemRelogin: "Me reconnecter",
         requiredTitle: "Connexion requise",
         requiredDesc: "Connecte-toi avec ton compte Google pour accéder à ton espace BuddyEtude : binômes, messages, sessions et tableau blanc.",
         login: "Se connecter",

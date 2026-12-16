@@ -1,5 +1,9 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, connectAuthEmulator } from "firebase/auth";
+import {
+  initializeAuth, connectAuthEmulator, indexedDBLocalPersistence, browserLocalPersistence,
+  browserSessionPersistence, browserPopupRedirectResolver,
+} from "firebase/auth";
+import { watchAuthApi, guardedPersistence } from "./sessionGuard";
 import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
 import { getStorage, connectStorageEmulator } from "firebase/storage";
 import { getFunctions, connectFunctionsEmulator } from "firebase/functions";
@@ -45,7 +49,13 @@ if (!useEmulators && env.VITE_APPCHECK_SITE_KEY) {
   }
 }
 
-export const auth = getAuth(app);
+// Connexion : comme getAuth (mêmes stockages, fenêtres Google/Microsoft), mais la session
+// enregistrée n'est plus effacée sur une erreur passagère des serveurs (voir sessionGuard.js).
+watchAuthApi();
+export const auth = initializeAuth(app, {
+  persistence: [guardedPersistence(indexedDBLocalPersistence), browserLocalPersistence, browserSessionPersistence],
+  popupRedirectResolver: browserPopupRedirectResolver,
+});
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 // Fonctions appelables (page Modération), même région que les Cloud Functions

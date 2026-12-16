@@ -204,6 +204,11 @@ export default {
           nameRequired: "Enter your first and last name.",
           generic: "Sign-in failed. Try again."
         },
+        problemTitle: "Can't reach your account right now",
+        problemLoad: "The site couldn't fully load (unstable connection?). You're not signed out: try again in a moment.",
+        problemSession: "The sign-in servers aren't responding properly. You're not signed out: try again in a moment. If it keeps happening, sign in again.",
+        problemRetry: "Try again",
+        problemRelogin: "Sign in again",
         requiredTitle: "Login required",
         requiredDesc: "Sign in with your Google account to access your BuddyEtude space: study buddies, messages, sessions and whiteboard.",
         login: "Sign in",
