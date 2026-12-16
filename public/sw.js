@@ -63,18 +63,28 @@ self.addEventListener("push", (event) => {
   try { payload = event.data ? event.data.json() : {}; } catch { payload = {}; }
   const data = payload.data || payload;
   const title = data.title || "BuddyEtude";
+  const tag = data.tag || undefined;
   event.waitUntil(
-    // Site ouvert et au premier plan : l'interface affiche déjà les pastilles, pas de doublon
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
-      if (windows.some((w) => w.focused && w.visibilityState === "visible")) return undefined;
-      return self.registration.showNotification(title, {
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+      // Une notification est TOUJOURS affichée : sur iPhone, Apple retire l'autorisation au site
+      // si une notification push n'est pas affichée (et Chrome affiche alors un message générique).
+      // Site ouvert et au premier plan : notification discrète (sans son), retirée après 4 s,
+      // l'interface affichant déjà les pastilles.
+      const foreground = windows.some((w) => w.focused && w.visibilityState === "visible");
+      await self.registration.showNotification(title, {
         body: data.body || "",
         icon: "/icon-192.png",
         badge: "/icon-192.png",
-        tag: data.tag || undefined,
-        renotify: Boolean(data.tag),
+        tag,
+        renotify: Boolean(tag) && !foreground,
+        silent: foreground,
         data: { link: data.link || "/Dashboard" },
       });
+      if (foreground) {
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        const shown = await self.registration.getNotifications(tag ? { tag } : undefined);
+        shown.filter((n) => n.title === title).forEach((n) => n.close());
+      }
     })
   );
 });

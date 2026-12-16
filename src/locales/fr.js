@@ -14,6 +14,19 @@ export default {
         cta: "Compléter mon profil",
         dismiss: "Masquer ce message"
       },
+      pushPrompt: {
+        title: "Reçois une notification quand ton binôme t'écrit",
+        desc: "Nouveaux messages, demandes et rappels de session s'affichent sur ton écran, même quand BuddyEtude est fermé.",
+        cta: "Activer les notifications",
+        later: "Plus tard",
+        enabled: "Notifications activées sur cet appareil",
+        error: "Impossible d'activer les notifications. Réessaie dans Paramètres → Notifications.",
+        iosTitle: "Sur iPhone, ajoute BuddyEtude à ton écran d'accueil pour recevoir les notifications",
+        iosShare: "Partager",
+        iosStep1: "Dans Safari, touche le bouton Partager",
+        iosStep2: "Choisis « Sur l'écran d'accueil »",
+        iosStep3: "Ouvre BuddyEtude depuis la nouvelle icône, puis touche « Activer les notifications »"
+      },
       moderationNotice: {
         photo: "La modération a retiré ta photo de profil (motif : {{reason}}). Tu ne peux pas en remettre une pour le moment.",
         bio: "La modération a retiré ta présentation (motif : {{reason}}). Tu ne peux pas en écrire une nouvelle pour le moment.",
@@ -1185,7 +1198,9 @@ export default {
           emailDesc: "Envoyés à ton adresse de connexion.",
           deviceTitle: "Sur cet appareil",
           deviceDesc: "Même quand BuddyEtude est fermé.",
-          deviceUnavailable: "Ton navigateur ne permet pas les notifications push sur cet appareil."
+          deviceUnavailable: "Ton navigateur ne permet pas les notifications push sur cet appareil.",
+          deviceIos: "Sur iPhone, ajoute d'abord BuddyEtude à l'écran d'accueil (Safari → Partager → « Sur l'écran d'accueil »), puis ouvre-le depuis l'icône pour activer les notifications.",
+          deviceDenied: "Les notifications sont bloquées pour BuddyEtude : autorise-les dans les réglages du navigateur ou du téléphone."
         },
         privacy: {
           visibilityTitle: "Visibilité",

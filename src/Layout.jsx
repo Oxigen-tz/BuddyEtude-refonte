@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { takeIntentTarget } from "@/lib/intent";
 import ModerationNotice, { useModeration } from "@/components/ModerationNotice";
 import ProfileReminder from "@/components/ProfileReminder";
+import PushPrompt from "@/components/PushPrompt";
 import { chooseLanguage } from "@/i18n";
 import { db } from "./firebase/config"; 
 import { collection, query, where, onSnapshot, doc } from "firebase/firestore";
@@ -476,6 +477,8 @@ export default function Layout({ children, currentPageName }) {
           {currentPageName !== "Whiteboard" && <ModerationNotice />}
           {/* Ancien profil sans établissement ou sans ville : invitation à compléter */}
           {currentPageName !== "Whiteboard" && <ProfileReminder currentPageName={currentPageName} />}
+          {/* Notifications sur le téléphone : invitation à les activer (et marche à suivre iPhone) */}
+          <PushPrompt currentPageName={currentPageName} />
           {currentPageName === "Whiteboard" ? children : (
             // Transition à chaque changement de page (l'opacité seule ne crée pas de bloc
             // conteneur, donc les fenêtres « fixed » des pages restent bien placées)

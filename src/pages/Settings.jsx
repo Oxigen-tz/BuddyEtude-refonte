@@ -5,7 +5,7 @@ import { ref, deleteObject } from "firebase/storage";
 import { reauthenticateWithPopup, reauthenticateWithCredential, EmailAuthProvider, GoogleAuthProvider, OAuthProvider, deleteUser } from "firebase/auth";
 import { privateSettingsRef } from "../firebase/services";
 import { httpsCallable } from "firebase/functions";
-import { pushSupported, pushEnabledHere, enablePush, disablePush } from "@/lib/push";
+import { pushStatus, enablePush, disablePush } from "@/lib/push";
 import { unblockUser } from "@/hooks/useBlocks";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/AuthContext";
@@ -155,17 +155,19 @@ export default function Settings() {
   };
 
   // Notifications push sur cet appareil (affiché seulement si le navigateur le permet)
-  const [pushAvailable, setPushAvailable] = useState(false);
+  // pushState : "available" | "enabled" | "denied" | "ios-install" (iPhone dans Safari) | "unsupported"
+  const [pushState, setPushState] = useState("unsupported");
+  const pushAvailable = pushState === "available" || pushState === "enabled";
   const [pushOn, setPushOn] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   useEffect(() => {
     if (!user?.uid) return;
     let cancelled = false;
-    pushSupported().then(async (ok) => {
-      if (cancelled || !ok) return;
-      setPushAvailable(true);
-      setPushOn(await pushEnabledHere(user.uid));
-    });
+    pushStatus(user.uid).then((state) => {
+      if (cancelled) return;
+      setPushState(state);
+      setPushOn(state === "enabled");
+    }).catch(() => {});
     return () => { cancelled = true; };
   }, [user?.uid]);
   const handlePushChange = async (value) => {
@@ -173,7 +175,7 @@ export default function Settings() {
     try {
       if (value) {
         const result = await enablePush(user.uid);
-        if (result === "denied") { toast.error(t('settings.preferences.pushDenied')); return; }
+        if (result === "denied") { toast.error(t('settings.preferences.pushDenied')); setPushState("denied"); return; }
         if (result !== "granted") return;
         setPushOn(true);
       } else {
@@ -481,7 +483,10 @@ export default function Settings() {
                         <Switch id="pref-push" aria-label={t('settings.preferences.push')} checked={pushOn} disabled={pushBusy} onCheckedChange={handlePushChange} className={switchClass} />
                       </SettingRow>
                     ) : (
-                      <SettingRow icon={Smartphone} tone="gray" title={t('settings.preferences.push')} desc={t('settingsUi.notifications.deviceUnavailable')} muted />
+                      <SettingRow icon={Smartphone} tone="gray" title={t('settings.preferences.push')} muted
+                        desc={t(pushState === "ios-install" ? 'settingsUi.notifications.deviceIos'
+                          : pushState === "denied" ? 'settingsUi.notifications.deviceDenied'
+                          : 'settingsUi.notifications.deviceUnavailable')} />
                     )}
                   </SettingsSection>
                 </>

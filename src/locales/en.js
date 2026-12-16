@@ -14,6 +14,19 @@ export default {
         cta: "Complete my profile",
         dismiss: "Hide this message"
       },
+      pushPrompt: {
+        title: "Get a notification when your study buddy messages you",
+        desc: "New messages, requests and session reminders show up on your screen, even when BuddyEtude is closed.",
+        cta: "Turn on notifications",
+        later: "Later",
+        enabled: "Notifications turned on for this device",
+        error: "Couldn't turn on notifications. Try again in Settings → Notifications.",
+        iosTitle: "On iPhone, add BuddyEtude to your Home Screen to get notifications",
+        iosShare: "Share",
+        iosStep1: "In Safari, tap the Share button",
+        iosStep2: "Choose \u201cAdd to Home Screen\u201d",
+        iosStep3: "Open BuddyEtude from the new icon, then tap \u201cTurn on notifications\u201d"
+      },
       moderationNotice: {
         photo: "Moderators removed your profile photo (reason: {{reason}}). You can't add a new one for now.",
         bio: "Moderators removed your bio (reason: {{reason}}). You can't write a new one for now.",
@@ -1185,7 +1198,9 @@ export default {
           emailDesc: "Sent to your sign-in address.",
           deviceTitle: "On this device",
           deviceDesc: "Even when BuddyEtude is closed.",
-          deviceUnavailable: "Your browser doesn't support push notifications on this device."
+          deviceUnavailable: "Your browser doesn't support push notifications on this device.",
+          deviceIos: "On iPhone, first add BuddyEtude to your Home Screen (Safari → Share → \u201cAdd to Home Screen\u201d), then open it from the icon to turn on notifications.",
+          deviceDenied: "Notifications are blocked for BuddyEtude: allow them in your browser or phone settings."
         },
         privacy: {
           visibilityTitle: "Visibility",
