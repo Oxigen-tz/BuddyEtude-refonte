@@ -8,6 +8,7 @@ import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { useRequests, buildRelations } from "@/hooks/useRequests";
 import { useUnreadMessages } from "@/hooks/useUnreadMessages";
 import { detectContactInfo } from "@/lib/safety";
+import { useSentenceCase } from "@/lib/sentenceCase";
 import { pairId, pairCallUrl, studentUrl } from "@/lib/pairs";
 import { createPageUrl } from "@/utils";
 import { Input } from "@/components/ui/input";
@@ -104,6 +105,8 @@ export default function Messages() {
 
   const [editingMessageId, setEditingMessageId] = useState(null);
   const [editMessageText, setEditMessageText] = useState("");
+  const newMessageCaps = useSentenceCase(newMessage, setNewMessage);
+  const editMessageCaps = useSentenceCase(editMessageText, setEditMessageText);
 
   // États pour contrôler l'affichage de nos pop-ups sur mesure
   const [showRejectModal, setShowRejectModal] = useState(false);
@@ -536,7 +539,7 @@ export default function Messages() {
                             <div className="flex items-center gap-2">
                               <input 
                                 value={editMessageText} 
-                                onChange={(e) => setEditMessageText(e.target.value)}
+                                {...editMessageCaps}
                                 onKeyDown={(e) => e.key === "Enter" && handleSaveEdit(msg.id)}
                                 autoFocus autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="done"
                                 className="bg-white/20 text-white outline-none rounded-lg px-3 py-1 w-full text-sm placeholder-white/50"
@@ -581,7 +584,7 @@ export default function Messages() {
                   </Button>
                   <Input 
                     value={newMessage} 
-                    onChange={(e) => setNewMessage(e.target.value)} 
+                    {...newMessageCaps}
                     // Majuscule en début de phrase et correcteur sur les claviers de téléphone
                     autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="send"
                     placeholder={t('messages.inputPlaceholder', { name: activeChat.name })} 

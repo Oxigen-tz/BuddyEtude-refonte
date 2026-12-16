@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { ArrowLeft, Crown, LogOut, PenTool, Plus, Send, Trash2, UsersRound, X, Loader2, Video } from "lucide-react";
 import { callUrl, studentUrl } from "@/lib/pairs";
+import { useSentenceCase } from "@/lib/sentenceCase";
 import { db } from "../firebase/config";
 import { useAuth } from "@/lib/AuthContext";
 import { useRequests, buildRelations } from "@/hooks/useRequests";
@@ -170,6 +171,7 @@ function GroupView({ group, user, onBack, t, lang }) {
   const names = group.member_names || {};
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState("");
+  const textCaps = useSentenceCase(text, setText);
   const [toAdd, setToAdd] = useState("");
   const [busy, setBusy] = useState(false);
   const endRef = useRef(null);
@@ -328,7 +330,7 @@ function GroupView({ group, user, onBack, t, lang }) {
       </div>
 
       <form onSubmit={send} className="p-3 border-t border-gray-100 dark:border-ink-700 flex gap-2">
-        <Input value={text} onChange={(e) => setText(e.target.value)} maxLength={4000} autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="send" placeholder={t("groups.inputPlaceholder")} aria-label={t("groups.inputPlaceholder")} className="rounded-xl" />
+        <Input value={text} {...textCaps} maxLength={4000} autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="send" placeholder={t("groups.inputPlaceholder")} aria-label={t("groups.inputPlaceholder")} className="rounded-xl" />
         <Button type="submit" disabled={!text.trim()} className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white" aria-label={t("groups.send")}>
           <Send className="w-4 h-4" />
         </Button>
