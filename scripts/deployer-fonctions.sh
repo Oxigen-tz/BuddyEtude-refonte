@@ -22,14 +22,21 @@ echo "2/3 Comparaison du code en ligne avec le dépôt"
 SRC=$(jq -r '.buildConfig.source.storageSource | "gs://\(.bucket)/\(.object)"' "$TMP/fn.json")
 gcloud storage cp "$SRC" "$TMP/src.zip" > /dev/null 2>&1
 unzip -qo "$TMP/src.zip" -d "$TMP/src"
+ECART=0
 for f in index.js calls.js matching.js screening.js; do
-  EMPREINTE=$(tr -d '\r' < "$TMP/src/$f" | git hash-object --stdin)
-  if git log --all --format= --raw --no-abbrev -- "functions/$f" | grep -q "$EMPREINTE"; then
-    echo "    $f : connu du dépôt"
-  else
-    echo "ARRÊT : $f en ligne n'existe dans aucune version du dépôt."; exit 1
-  fi
+  tr -d '\r' < "$TMP/src/$f" > "$TMP/en-ligne"
+  # Version du dépôt la plus proche du code en ligne (0 ligne d'écart = identique)
+  MEILLEUR=999999; VERSION=""
+  for c in $(git log --all --format=%h -- "functions/$f"); do
+    git show "$c:functions/$f" 2>/dev/null | tr -d '\r' > "$TMP/depot" || continue
+    N=$(diff "$TMP/depot" "$TMP/en-ligne" | grep -c '^[<>]' || true)
+    if [ "$N" -lt "$MEILLEUR" ]; then MEILLEUR=$N; VERSION=$c; cp "$TMP/depot" "$TMP/proche"; fi
+    [ "$N" -eq 0 ] && break
+  done
+  echo "    $f : version $VERSION du $(git log -1 --format=%cs "$VERSION"), $MEILLEUR ligne(s) d'écart"
+  if [ "$MEILLEUR" -ne 0 ]; then ECART=1; diff "$TMP/proche" "$TMP/en-ligne" | head -40 || true; fi
 done
+if [ "$ECART" -ne 0 ]; then echo "ARRÊT : le code en ligne contient des lignes absentes du dépôt (< dépôt, > en ligne)."; exit 1; fi
 
 if [ "${1:-}" = "--verifier" ]; then echo "VERIFICATION OK, rien n'a été déployé"; exit 0; fi
 
