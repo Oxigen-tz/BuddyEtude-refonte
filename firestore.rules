@@ -266,6 +266,9 @@ service cloud.firestore {
         && shortText(request.resource.data, 'notes', 2000)
         && shortText(request.resource.data, 'organizer_name', 60)
         && shortText(request.resource.data, 'buddy_name', 60)
+        && shortText(request.resource.data, 'location', 200)
+        && shortText(request.resource.data, 'date', 20)
+        && shortText(request.resource.data, 'time', 20)
         && shortText(request.resource.data, 'meeting_url', 500)
         && (request.resource.data.get('meeting_url', '') == '' || request.resource.data.meeting_url.matches('https://.*'));
 
