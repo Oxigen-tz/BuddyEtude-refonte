@@ -488,6 +488,9 @@ exports.createCallToken = onCall({ secrets: [DAILY_API_KEY] }, async (request) =
     throw new HttpsError("invalid-argument", "bad-request");
   }
 
+  // Compte banni : plus d'appel non plus (les règles Firestore ne s'appliquent pas ici)
+  if ((await db.doc(`bans/${uid}`).get()).exists) throw new HttpsError("permission-denied", "not-allowed");
+
   let title = "";
   if (type === "pair") {
     const req = await db.doc(`requests/${id}`).get();
@@ -500,6 +503,9 @@ exports.createCallToken = onCall({ secrets: [DAILY_API_KEY] }, async (request) =
   } else {
     const session = await db.doc(`sessions/${id}`).get();
     if (!session.exists || !(session.get("participants") || []).includes(uid) || session.get("status") !== "planned") throw new HttpsError("permission-denied", "not-allowed");
+    // Binôme retiré ou bloqué depuis : la session prévue ne donne plus accès à l'appel
+    const buddies = await db.doc(`requests/${[...session.get("participants")].sort().join("_")}`).get();
+    if (!buddies.exists || buddies.get("status") !== "accepted") throw new HttpsError("permission-denied", "not-allowed");
     title = session.get("title");
   }
 
@@ -703,9 +709,9 @@ async function purgeOlderThan(collection, cutoffMs, keep = () => false) {
   return n;
 }
 
-// Comptes sans connexion depuis 3 ans : même effacement que « Supprimer mon compte »
-// (messages et fichiers envoyés, demandes, profil, données privées, groupes, avis), puis
-// suppression du compte.
+// Comptes inactifs depuis 3 ans : même effacement que « Supprimer mon compte »
+// (messages et fichiers envoyés, demandes, blocages, sessions prévues annulées, profil, données
+// privées, groupes, avis), puis suppression du compte.
 async function deleteAccountData(uid) {
   const bucket = getStorage().bucket();
   const writer = db.bulkWriter();
@@ -715,11 +721,21 @@ async function deleteAccountData(uid) {
     writer.delete(d.ref);
   }
   for (const d of (await db.collection("requests").where("participants", "array-contains", uid).get()).docs) writer.delete(d.ref);
+  for (const d of (await db.collection("blocks").where("blocker", "==", uid).get()).docs) writer.delete(d.ref);
+  for (const d of (await db.collection("sessions").where("participants", "array-contains", uid).get()).docs) {
+    if (d.get("status") === "planned") writer.update(d.ref, { status: "cancelled" });
+  }
   await writer.close();
   await cleanupUserData(uid);
   await db.recursiveDelete(db.doc(`users/${uid}`));
   await getAuth().deleteUser(uid);
 }
+
+// Dernière activité d'un compte. lastSignInTime ne change qu'en ressaisissant ses identifiants :
+// un étudiant resté connecté garde une date ancienne alors qu'il utilise le site chaque jour.
+// lastRefreshTime (renouvellement du jeton de session) reflète l'usage réel.
+const lastActivity = ({ creationTime, lastSignInTime, lastRefreshTime }) =>
+  Math.max(...[creationTime, lastSignInTime, lastRefreshTime].map((d) => Date.parse(d || "") || 0));
 
 async function purgeInactiveAccounts(cutoffMs) {
   let n = 0;
@@ -727,10 +743,14 @@ async function purgeInactiveAccounts(cutoffMs) {
   do {
     const page = await getAuth().listUsers(1000, pageToken);
     for (const u of page.users) {
-      const last = Date.parse(u.metadata.lastSignInTime || u.metadata.creationTime);
-      if (last < cutoffMs && !(await db.doc(`admins/${u.uid}`).get()).exists) {
-        await deleteAccountData(u.uid).catch((e) => logger.error("Compte inactif non supprimé", { uid: u.uid, error: e.message }));
+      const last = lastActivity(u.metadata);
+      // Date inconnue (0) : on ne supprime jamais un compte sans preuve d'inactivité
+      if (!last || last >= cutoffMs || (await db.doc(`admins/${u.uid}`).get()).exists) continue;
+      try {
+        await deleteAccountData(u.uid);
         n++;
+      } catch (e) {
+        logger.error("Compte inactif non supprimé", { uid: u.uid, error: e.message });
       }
     }
     pageToken = page.pageToken;
@@ -760,6 +780,9 @@ async function runPurge(now = Date.now()) {
 
 exports.dailyPurge = onSchedule({ schedule: "every day 04:00", timeZone: "Europe/Paris" }, async () => {
   logger.info("Purge quotidienne", await runPurge());
+  // Compteur public recalculé : les événements Firestore peuvent être livrés deux fois, le +1 / -1
+  // de onProfileWrite finit donc par dériver
+  await db.doc("stats/public").set({ studentCount: await countOf(db.collection("users").where("profile_complete", "==", true)) }, { merge: true });
   // Comptes bannis avant l'ajout de bans/ (27/11/2026) : entrée créée une fois
   const banned = await db.collection("users").where("banned", "==", true).get();
   await Promise.all(banned.docs.map((d) => db.doc(`bans/${d.id}`).set({ since: FieldValue.serverTimestamp() }, { merge: true })));
@@ -884,24 +907,29 @@ exports.confirmStudentVerification = onCall(async (request) => {
   if (!uid) throw new HttpsError("unauthenticated", "Connexion requise.");
   const code = String(request.data?.code || "").trim();
   const ref = db.doc(`users/${uid}/private/verification`);
-  const snap = await ref.get();
-  if (!snap.exists || !snap.get("codeHash")) throw new HttpsError("failed-precondition", "no-code");
-  if (Date.now() > snap.get("expiresAt")) throw new HttpsError("deadline-exceeded", "expired");
-  if ((snap.get("attempts") || 0) >= MAX_ATTEMPTS) throw new HttpsError("resource-exhausted", "too-many-attempts");
-  if (sha256(`${uid}:${code}`) !== snap.get("codeHash")) {
-    await ref.update({ attempts: FieldValue.increment(1) });
-    throw new HttpsError("invalid-argument", "wrong-code");
-  }
-  const { email, domain } = snap.data();
-  const emailRef = db.doc(`verified_emails/${sha256(email)}`);
-  await db.runTransaction(async (tx) => {
+  // Lecture du nombre d'essais et comparaison dans une même transaction : sinon, des centaines
+  // d'appels simultanés lisaient tous « 0 essai » et contournaient la limite MAX_ATTEMPTS.
+  const domain = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || !snap.get("codeHash")) throw new HttpsError("failed-precondition", "no-code");
+    if (Date.now() > snap.get("expiresAt")) throw new HttpsError("deadline-exceeded", "expired");
+    if ((snap.get("attempts") || 0) >= MAX_ATTEMPTS) throw new HttpsError("resource-exhausted", "too-many-attempts");
+    if (sha256(`${uid}:${code}`) !== snap.get("codeHash")) {
+      // Pas d'exception ici : elle annulerait la transaction, donc le décompte de l'essai
+      tx.update(ref, { attempts: FieldValue.increment(1) });
+      return null;
+    }
+    const { email, domain: verified } = snap.data();
+    const emailRef = db.doc(`verified_emails/${sha256(email)}`);
     const owner = await tx.get(emailRef);
     if (owner.exists && owner.get("uid") !== uid) throw new HttpsError("already-exists", "email-used");
     tx.set(emailRef, { uid, verifiedAt: FieldValue.serverTimestamp() });
-    tx.set(db.doc(`users/${uid}`), { verified_domain: domain, verified_at: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(db.doc(`users/${uid}`), { verified_domain: verified, verified_at: FieldValue.serverTimestamp() }, { merge: true });
     // L'adresse n'est pas conservée : seul le domaine reste dans le profil
-    tx.set(ref, { verifiedDomain: domain, verifiedAt: FieldValue.serverTimestamp() });
+    tx.set(ref, { verifiedDomain: verified, verifiedAt: FieldValue.serverTimestamp() });
+    return verified;
   });
+  if (!domain) throw new HttpsError("invalid-argument", "wrong-code");
   return { domain };
 });
 
