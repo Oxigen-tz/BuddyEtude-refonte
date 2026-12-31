@@ -1,6 +1,7 @@
 // Textes de l'interface (anglais). Chargé à la demande, seulement si l'anglais est affiché : voir src/i18n.js.
 export default {
     translation: {
+      common: { close: "Close" },
       notFound: {
         title: "Page not found",
         desc: "The page \"{{page}}\" does not exist.",
@@ -547,7 +548,7 @@ export default {
         secondaryCta: "How it works",
         trust: {
           free: "100% free",
-          verified: "Verified students",
+          verified: "Verified student badge",
           europe: "Data hosted in Europe"
         },
         mock: {

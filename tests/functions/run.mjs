@@ -193,14 +193,23 @@ await t("purge : vieux e-mails supprimés, signalement en attente conservé", as
   });
   await write("users/inactif1", { display_name: "Inactif" });
   await write("users/inactif1/private/settings", { email_notifications: true });
+  // Connecté il y a 4 ans mais session encore utilisée récemment : ne doit PAS être supprimé
+  const F = await createUser("fidele@test.com"); // la création émet un jeton : lastRefreshTime = maintenant
+  const aged = await fetch(`http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:update`, {
+    method: "POST", headers: owner, body: JSON.stringify({ localId: F, createdAt: fourYearsAgo, lastLoginAt: fourYearsAgo }),
+  });
+  if (!aged.ok) throw new Error(`compte fidèle non vieilli : ${aged.status}`);
+  await write(`users/${F}`, { display_name: "Fidèle" });
+  await write("blocks/inactif1_x", { blocker: "inactif1", blocked: "x" });
   await write("messages/inactifMsg", { chatId: "x_y", senderUid: "inactif1", text: "vieux", unreadBy: [] });
   await sleep(1500);
   const require = createRequire(import.meta.url);
   await require("../../functions/index.js").dailyPurge.run({});
-  for (const p of ["users/inactif1", "users/inactif1/private/settings", "messages/inactifMsg"]) {
+  for (const p of ["users/inactif1", "users/inactif1/private/settings", "messages/inactifMsg", "blocks/inactif1_x"]) {
     if (await exists(p)) throw new Error(`compte inactif : ${p} encore présent`);
   }
   if (!(await exists(`users/${A}`))) throw new Error("un compte actif a été supprimé");
+  if (!(await exists(`users/${F}`))) throw new Error("un compte resté connecté a été supprimé");
   if (await exists("mail/old")) throw new Error("vieil e-mail conservé");
   if (await exists("reports/oldDone")) throw new Error("vieux signalement traité conservé");
   if (!(await exists("reports/oldPending"))) throw new Error("signalement en attente supprimé");
@@ -302,6 +311,21 @@ await t("étudiant vérifié : messagerie perso refusée, code par e-mail, badge
   if (reuse.status === 200) throw new Error(`adresse réutilisée (${W})`);
 });
 
+await t("étudiant vérifié : la limite d'essais tient face à des appels simultanés", async () => {
+  const X = await createUser("xena@test.com");
+  await write(`users/${X}`, { display_name: "Xena" });
+  const token = await idToken("xena@test.com");
+  await call("requestStudentVerification", { email: "xena@etu.univ-test.fr" }, token);
+  const [mail] = await waitForMails((f) => to(f) === "xena@etu.univ-test.fr", 1, "code");
+  const code = /(\d{6})/.exec(subject(mail.fields))[1];
+  const bad = code === "100000" ? "100001" : "100000";
+  await Promise.all(Array.from({ length: 12 }, () => call("confirmStudentVerification", { code: bad }, token)));
+  const attempts = Number((await get(`users/${X}/private/verification`)).fields.attempts.integerValue);
+  if (attempts !== 5) throw new Error(`${attempts} essais comptés au lieu de 5`);
+  const late = await call("confirmStudentVerification", { code }, token);
+  if (late.status === 200) throw new Error("code accepté après épuisement des essais");
+});
+
 await t("statistiques : entonnoir et mentorat", async () => {
   const { body } = await call("adminStats", {}, await idToken("alice@test.com"));
   const r = body.result;
@@ -335,6 +359,17 @@ await t("appel : refusé à un étudiant hors du binôme", async () => {
 await t("appel : membre du binôme autorisé (s'arrête à la clé Daily absente)", async () => {
   const { status, body } = await call("createCallToken", { type: "pair", id: pair }, await idToken("alice@test.com"));
   if (status === 200 || body.error?.message !== "calls-not-configured") throw new Error(`${status} ${JSON.stringify(body)}`);
+});
+await t("appel : session prévue avec un ancien binôme refusée", async () => {
+  await write("sessions/s-ex", { organizer_uid: A, participants: [A, C], status: "planned", title: "Ancienne" });
+  const { status, body } = await call("createCallToken", { type: "session", id: "s-ex" }, await idToken("alice@test.com"));
+  if (status === 200 || body.error?.message !== "not-allowed") throw new Error(`${status} ${JSON.stringify(body)}`);
+});
+await t("appel : compte banni refusé", async () => {
+  await write(`bans/${A}`, { since: new Date() });
+  const { status, body } = await call("createCallToken", { type: "pair", id: pair }, await idToken("alice@test.com"));
+  await fetch(`${FS}/bans/${A}`, { method: "DELETE", headers: owner });
+  if (status === 200 || body.error?.message !== "not-allowed") throw new Error(`${status} ${JSON.stringify(body)}`);
 });
 await t("appel : paramètres invalides refusés", async () => {
   const { body } = await call("createCallToken", { type: "x", id: "../../" }, await idToken("alice@test.com"));

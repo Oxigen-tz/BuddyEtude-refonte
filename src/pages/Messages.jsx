@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { isSafeFileUrl } from "@/lib/sessions";
 import { db, storage } from "../firebase/config";
 import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, getDoc, updateDoc, deleteDoc, arrayRemove, orderBy, limit } from "firebase/firestore";
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Send, MessageSquare, Loader2, Paperclip, FileText, PenTool, X, Edit2, Trash2, Check, CheckCheck, Clock, UserPlus, UserMinus, AlertTriangle, ArrowLeft, Video } from "lucide-react";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { toast } from "sonner";
 import { useTranslation, Trans } from "react-i18next";
 
@@ -24,6 +25,7 @@ const BANNED_EXTENSIONS = [
   ".exe", ".msi", ".bat", ".cmd", ".sh", ".vbs", ".js", ".com", ".scr", ".dll", ".sys"
 ];
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 Mo
+const MAX_TEXT_LENGTH = 4000; // même limite que firestore.rules
 
 // Nom de fichier sûr pour un chemin Storage : pas de "/" (qui créerait des sous-dossiers),
 // ni de caractères de contrôle. Le nom d'origine reste affiché dans le message (fileName).
@@ -108,6 +110,24 @@ export default function Messages() {
   const newMessageCaps = useSentenceCase(newMessage, setNewMessage);
   const editMessageCaps = useSentenceCase(editMessageText, setEditMessageText);
 
+  // Un brouillon (texte et fichier) par conversation. Avant, le champ de saisie était commun :
+  // un message commencé pour l'un restait affiché, prêt à partir, en ouvrant la conversation d'un autre.
+  const draftsRef = useRef({});
+  const activeUidRef = useRef(null);
+  const currentDraftRef = useRef(null);
+  currentDraftRef.current = { text: newMessage, file: selectedFile };
+  const openChat = useCallback((uid) => {
+    const previous = activeUidRef.current;
+    if (uid === previous) return;
+    if (previous) draftsRef.current[previous] = currentDraftRef.current;
+    const draft = draftsRef.current[uid];
+    activeUidRef.current = uid;
+    setNewMessage(draft?.text || "");
+    setSelectedFile(draft?.file || null);
+    setEditingMessageId(null);
+    setActiveUid(uid);
+  }, []);
+
   // États pour contrôler l'affichage de nos pop-ups sur mesure
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [showRemoveModal, setShowRemoveModal] = useState(false);
@@ -120,10 +140,10 @@ export default function Messages() {
   const chatParam = searchParams.get("chat");
   useEffect(() => {
     if (!chatParam || requests.loading) return;
-    if (buddies.some((b) => b.uid === chatParam)) setActiveUid(chatParam);
+    if (buddies.some((b) => b.uid === chatParam)) openChat(chatParam);
     // On retire le paramètre pour qu'un retour arrière ne rouvre pas la conversation
     setSearchParams((params) => { params.delete("chat"); return params; }, { replace: true });
-  }, [chatParam, requests.loading, buddies, setSearchParams]);
+  }, [chatParam, requests.loading, buddies, setSearchParams, openChat]);
 
   const activeIsPending = activeChat?.isPending;
 
@@ -222,7 +242,7 @@ export default function Messages() {
     try {
       await deleteDoc(doc(db, "requests", activeChat.requestId));
       toast.success(t('messages.toast.rejected'));
-      setActiveUid(null);
+      openChat(null);
     } catch (error) {
       console.error(error);
       toast.error(t('messages.toast.rejectError'));
@@ -238,7 +258,7 @@ export default function Messages() {
     try {
       await deleteDoc(doc(db, "requests", activeChat.requestId));
       toast.success(t('messages.toast.buddyRemoved', { name: activeChat.name }));
-      setActiveUid(null);
+      openChat(null);
     } catch (error) {
       console.error(error);
       toast.error(t('messages.toast.buddyRemoveError'));
@@ -275,6 +295,7 @@ export default function Messages() {
     e.preventDefault();
     const text = newMessage.trim();
     const file = selectedFile;
+    const recipientUid = activeChat?.uid;
     if ((!text && !file) || !activeChat || isSending) return;
 
     setNewMessage("");
@@ -307,8 +328,14 @@ export default function Messages() {
       console.error(error);
       toast.error(t('messages.toast.sendError'));
       // On rend le texte et le fichier pour que rien ne soit perdu
-      setNewMessage((current) => current || text);
-      setSelectedFile((current) => current || file);
+      // (dans SA conversation, même si une autre a été ouverte pendant l'envoi)
+      if (activeUidRef.current === recipientUid) {
+        setNewMessage((current) => current || text);
+        setSelectedFile((current) => current || file);
+      } else {
+        const draft = draftsRef.current[recipientUid];
+        draftsRef.current[recipientUid] = { text: draft?.text || text, file: draft?.file || file };
+      }
     } finally {
       if (file) setIsSending(false);
     }
@@ -373,7 +400,7 @@ export default function Messages() {
                 const unreadCount = unread.byUid[buddy.uid] || 0;
                 const isActive = activeChat?.uid === buddy.uid;
                 return (
-                  <button key={buddy.uid} onClick={() => setActiveUid(buddy.uid)} className={`w-full flex items-center gap-4 p-3 rounded-xl transition-all ${isActive ? "bg-indigo-50 dark:bg-indigo-500/10 shadow-sm" : "hover:bg-gray-50 dark:hover:bg-ink-800"}`}>
+                  <button key={buddy.uid} onClick={() => openChat(buddy.uid)} className={`w-full flex items-center gap-4 p-3 rounded-xl transition-all ${isActive ? "bg-indigo-50 dark:bg-indigo-500/10 shadow-sm" : "hover:bg-gray-50 dark:hover:bg-ink-800"}`}>
                     <Avatar className="h-12 w-12"><AvatarFallback className="bg-indigo-100 dark:bg-ink-800 text-indigo-700 dark:text-indigo-400 font-bold">{getInitial(buddy.name)}</AvatarFallback></Avatar>
                     <span className={`text-left truncate ${unreadCount > 0 ? "font-bold" : "font-semibold"} ${isActive ? "text-indigo-900 dark:text-indigo-300" : "text-gray-700 dark:text-gray-300"}`}>{buddy.name}</span>
 
@@ -405,7 +432,7 @@ export default function Messages() {
               <div className="relative flex-1 flex flex-col items-center justify-center bg-slate-50/50 dark:bg-ink-950 p-6 overflow-y-auto animate-in fade-in zoom-in-95">
                 <Button
                   variant="ghost"
-                  onClick={() => setActiveUid(null)}
+                  onClick={() => openChat(null)}
                   aria-label={t('messages.backToContacts')}
                   className="lg:hidden absolute top-3 left-3 h-10 w-10 p-0 rounded-xl text-gray-600 dark:text-gray-300"
                 >
@@ -455,7 +482,7 @@ export default function Messages() {
                    {/* Retour à la liste (mobile et tablette : liste et conversation ne s'affichent plus ensemble) */}
                    <Button
                     variant="ghost"
-                    onClick={() => setActiveUid(null)}
+                    onClick={() => openChat(null)}
                     aria-label={t('messages.backToContacts')}
                     className="lg:hidden h-10 w-10 p-0 shrink-0 rounded-xl text-gray-600 dark:text-gray-300"
                    >
@@ -526,7 +553,10 @@ export default function Messages() {
                         <div className={`max-w-full rounded-2xl px-4 sm:px-5 py-3 text-base flex flex-col gap-2 break-words ${isMe ? "bg-indigo-600 dark:bg-indigo-500 text-white rounded-tr-sm shadow-sm" : "bg-white dark:bg-ink-800 border border-gray-100 dark:border-ink-700 text-gray-800 dark:text-gray-100 rounded-tl-sm shadow-sm"}`}>
                           {msg.fileUrl && isSafeFileUrl(msg.fileUrl) && (
                             msg.fileType?.includes("image") ? (
-                              <img src={msg.fileUrl} alt="Fichier" className="rounded-xl max-h-60 object-cover cursor-pointer" onClick={() => window.open(msg.fileUrl, "_blank", "noopener")} />
+                              // Un vrai lien : s'ouvre aussi au clavier et avec un lecteur d'écran
+                              <a href={msg.fileUrl} target="_blank" rel="noopener noreferrer" className="block rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+                                <img src={msg.fileUrl} alt={msg.fileName || t('messages.fileDefaultName')} loading="lazy" className="rounded-xl max-h-60 object-cover" />
+                              </a>
                             ) : (
                               <a href={msg.fileUrl} target="_blank" rel="noopener noreferrer" className={`flex items-center gap-3 p-3 rounded-xl ${isMe ? "bg-indigo-700/50 text-white" : "bg-gray-100 dark:bg-ink-900 text-gray-700 dark:text-gray-300"}`}>
                                 <FileText className="w-5 h-5" />
@@ -538,7 +568,9 @@ export default function Messages() {
                           {editingMessageId === msg.id ? (
                             <div className="flex items-center gap-2">
                               <input 
-                                value={editMessageText} 
+                                value={editMessageText}
+                                maxLength={MAX_TEXT_LENGTH}
+                                aria-label={t('messages.edit')}
                                 {...editMessageCaps}
                                 onKeyDown={(e) => e.key === "Enter" && handleSaveEdit(msg.id)}
                                 autoFocus autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="done"
@@ -583,7 +615,9 @@ export default function Messages() {
                     <Paperclip className="w-5 h-5" />
                   </Button>
                   <Input 
-                    value={newMessage} 
+                    value={newMessage}
+                    maxLength={MAX_TEXT_LENGTH}
+                    aria-label={t('messages.inputPlaceholder', { name: activeChat.name })}
                     {...newMessageCaps}
                     // Majuscule en début de phrase et correcteur sur les claviers de téléphone
                     autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="send"
@@ -606,80 +640,36 @@ export default function Messages() {
         </div>
       </div>
 
-      {/* ==================================================== */}
-      {/* MODALE : REFUSER UNE DEMANDE DE BINÔME             */}
-      {/* ==================================================== */}
-      {showRejectModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white dark:bg-ink-900 rounded-3xl p-6 shadow-2xl w-full max-w-sm border border-gray-100 dark:border-ink-700 animate-in zoom-in-95">
-            <div className="w-12 h-12 bg-red-50 dark:bg-red-500/10 rounded-full flex items-center justify-center mb-4">
-              <AlertTriangle className="w-6 h-6 text-red-500" />
-            </div>
-            <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">{t('messages.rejectModal.title')}</h3>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-8 leading-relaxed">
-              {t('messages.rejectModal.desc')}
-            </p>
-            <div className="flex gap-3 justify-end">
-              <Button variant="ghost" onClick={() => setShowRejectModal(false)} className="text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-ink-800 rounded-xl font-medium">
-                {t('messages.rejectModal.cancel')}
-              </Button>
-              <Button onClick={confirmRejectRequest} className="bg-red-500 hover:bg-red-600 text-white rounded-xl font-medium">
-                {t('messages.rejectModal.confirm')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================== */}
-      {/* MODALE : RETIRER UN BINÔME                         */}
-      {/* ==================================================== */}
-      {showRemoveModal && activeChat && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in p-4">
-          <div role="dialog" aria-modal="true" className="bg-white dark:bg-ink-900 rounded-3xl p-6 shadow-2xl w-full max-w-sm border border-gray-100 dark:border-ink-700 animate-in zoom-in-95">
-            <div className="w-12 h-12 bg-red-50 dark:bg-red-500/10 rounded-full flex items-center justify-center mb-4">
-              <UserMinus className="w-6 h-6 text-red-500" />
-            </div>
-            <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">{t('messages.removeModal.title', { name: activeChat.name })}</h3>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-8 leading-relaxed">
-              {t('messages.removeModal.desc')}
-            </p>
-            <div className="flex gap-3 justify-end">
-              <Button variant="ghost" onClick={() => setShowRemoveModal(false)} className="text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-ink-800 rounded-xl font-medium">
-                {t('messages.removeModal.cancel')}
-              </Button>
-              <Button onClick={confirmRemoveBuddy} className="bg-red-500 hover:bg-red-600 text-white rounded-xl font-medium">
-                {t('messages.removeModal.confirm')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================== */}
-      {/* MODALE : SUPPRIMER UN MESSAGE                      */}
-      {/* ==================================================== */}
-      {messageToDelete && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white dark:bg-ink-900 rounded-3xl p-6 shadow-2xl w-full max-w-sm border border-gray-100 dark:border-ink-700 animate-in zoom-in-95">
-            <div className="w-12 h-12 bg-red-50 dark:bg-red-500/10 rounded-full flex items-center justify-center mb-4">
-              <Trash2 className="w-6 h-6 text-red-500" />
-            </div>
-            <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">{t('messages.deleteModal.title')}</h3>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-8 leading-relaxed">
-              {t('messages.deleteModal.desc')}
-            </p>
-            <div className="flex gap-3 justify-end">
-              <Button variant="ghost" onClick={() => setMessageToDelete(null)} className="text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-ink-800 rounded-xl font-medium">
-                {t('messages.deleteModal.cancel')}
-              </Button>
-              <Button onClick={confirmDeleteMessage} className="bg-red-500 hover:bg-red-600 text-white rounded-xl font-medium">
-                {t('messages.deleteModal.confirm')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={showRejectModal}
+        onClose={() => setShowRejectModal(false)}
+        onConfirm={confirmRejectRequest}
+        icon={AlertTriangle}
+        title={t('messages.rejectModal.title')}
+        desc={t('messages.rejectModal.desc')}
+        cancelLabel={t('messages.rejectModal.cancel')}
+        confirmLabel={t('messages.rejectModal.confirm')}
+      />
+      <ConfirmDialog
+        open={showRemoveModal && Boolean(activeChat)}
+        onClose={() => setShowRemoveModal(false)}
+        onConfirm={confirmRemoveBuddy}
+        icon={UserMinus}
+        title={t('messages.removeModal.title', { name: activeChat?.name || "" })}
+        desc={t('messages.removeModal.desc')}
+        cancelLabel={t('messages.removeModal.cancel')}
+        confirmLabel={t('messages.removeModal.confirm')}
+      />
+      <ConfirmDialog
+        open={Boolean(messageToDelete)}
+        onClose={() => setMessageToDelete(null)}
+        onConfirm={confirmDeleteMessage}
+        icon={Trash2}
+        title={t('messages.deleteModal.title')}
+        desc={t('messages.deleteModal.desc')}
+        cancelLabel={t('messages.deleteModal.cancel')}
+        confirmLabel={t('messages.deleteModal.confirm')}
+      />
     </>
   );
 }

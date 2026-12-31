@@ -1,12 +1,9 @@
-import { useEffect, Suspense } from "react";
+import { useEffect, Suspense, lazy } from "react";
 import { Toaster as SonnerToaster } from "sonner" // Indispensable pour mes notifications toast.success
-import { QueryClientProvider } from '@tanstack/react-query'
-import { queryClientInstance } from '@/lib/query-client'
 import { pagesConfig } from './pages.config'
 import { BrowserRouter as Router, Route, Routes } from 'react-router-dom';
 import PageNotFound from './lib/PageNotFound';
 import { AuthProvider, useAuth } from '@/lib/AuthContext';
-import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 
 import Footer from '@/components/Footer';
 import PublicHeader from '@/components/PublicHeader';
@@ -14,7 +11,6 @@ import LoginRequired from '@/components/LoginRequired';
 import ConnectionProblem from '@/components/ConnectionProblem';
 import { initTheme } from '@/lib/theme';
 import SeoManager from '@/components/SeoManager';
-import { lazy } from 'react';
 const Reviser = lazy(() => import('./pages/Reviser'));
 
 const { Pages, Layout, mainPage } = pagesConfig;
@@ -60,7 +56,10 @@ const LayoutWrapper = ({ children, currentPageName }) => {
   return (
     <div className={`min-h-screen flex flex-col transition-colors duration-300 ${isHome ? "dark bg-ink-950 text-white" : "bg-background text-gray-900 dark:text-gray-100"}`}>
       {!isHome && <PublicHeader />}
-      <div className={isHome ? "flex-1" : "flex-1 px-4"}>{isPublic ? children : connectionProblem ? <ConnectionProblem kind={connectionProblem} /> : <LoginRequired />}</div>
+      {/* L'accueil a déjà son propre <main> */}
+      {isHome
+        ? <div className="flex-1">{children}</div>
+        : <main className="flex-1 px-4">{isPublic ? children : connectionProblem ? <ConnectionProblem kind={connectionProblem} /> : <LoginRequired />}</main>}
       <Footer />
     </div>
   );
@@ -79,25 +78,9 @@ const PageSpinner = () => (
   </div>
 );
 
-const AuthenticatedApp = () => {
-  const { isLoadingPublicSettings, authError, navigateToLogin } = useAuth();
-
+const AppRoutes = () => {
   // Le chargement de la connexion est géré page par page (LayoutWrapper) : les pages publiques
   // n'attendent plus Firebase pour s'afficher.
-  if (isLoadingPublicSettings) {
-    return <FullScreenSpinner />;
-  }
-
-  // Gestion des erreurs d'authentification
-  if (authError) {
-    if (authError.type === 'user_not_registered') {
-      return <UserNotRegisteredError />;
-    } else if (authError.type === 'auth_required') {
-      navigateToLogin();
-      return null;
-    }
-  }
-
   return (
     <Routes>
       {/* Page d'accueil */}
@@ -143,16 +126,14 @@ function App() {
 
   return (
     <AuthProvider>
-      <QueryClientProvider client={queryClientInstance}>
         {/* Active dès maintenant les comportements de React Router v7 (et supprime les avertissements console) */}
         <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <SeoManager />
-          <AuthenticatedApp />
+          <AppRoutes />
         </Router>
         {/* Un seul système de toasts (sonner). Le Toaster shadcn, inutilisé, posait sur mobile une
             zone invisible en haut de l'écran qui bloquait les boutons de l'en-tête (cloche, menu). */}
         <SonnerToaster position="bottom-right" richColors theme="system" />
-      </QueryClientProvider>
     </AuthProvider>
   )
 }

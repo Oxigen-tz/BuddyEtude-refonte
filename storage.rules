@@ -22,7 +22,10 @@ service firebase.storage {
 
     // ------------------------------------------------ Pièces jointes du chat
     match /chat_files/{uid}/{fileName} {
-      allow read: if signedIn();
+      // Lecture directe et liste du dossier : l'auteur seulement. Le destinataire ouvre le fichier
+      // par le lien à jeton enregistré dans le message. Avant, n'importe quel inscrit pouvait lire
+      // et parcourir les pièces jointes privées de tout le monde.
+      allow read: if signedIn() && request.auth.uid == uid;
 
       // Uniquement dans son propre dossier, 10 Mo maximum, pas d'exécutables.
       // resource == null : le fichier ne doit pas déjà exister (un ré-envoi au même chemin
@@ -39,10 +42,9 @@ service firebase.storage {
     }
 
     // Anciennes pièces jointes (chat_files/<date>_<nom>, avant le rangement par utilisateur) :
-    // toujours lisibles, plus modifiables
+    // accessibles seulement par leur lien à jeton, plus de lecture directe ni de liste
     match /chat_files/{fileName} {
-      allow read: if signedIn();
-      allow write: if false;
+      allow read, write: if false;
     }
 
     // ------------------------------------------------ Photos de profil

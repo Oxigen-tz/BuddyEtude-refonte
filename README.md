@@ -40,8 +40,8 @@ http://127.0.0.1:4000.
 | Commande                 | Ce qui est vérifié                                                         |
 | ------------------------ | -------------------------------------------------------------------------- |
 | `npm run lint`           | ESLint                                                                     |
-| `npm run test:rules`     | 117 cas : règles Firestore et Storage (qui peut lire / écrire quoi)         |
-| `npm run test:functions` | 18 cas : e-mails, rappels, résumé, quota, vérification, statistiques, purges |
+| `npm run test:rules`     | Règles Firestore et Storage (qui peut lire / écrire quoi)         |
+| `npm run test:functions` | E-mails, rappels, résumé, quota, vérification, statistiques, purges |
 | `npm run test:e2e`       | Scénario complet dans Chrome avec trois étudiants (30 étapes)              |
 | `npm test`               | Les trois suites de tests                                                  |
 

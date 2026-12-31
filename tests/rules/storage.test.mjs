@@ -1,6 +1,6 @@
 // Tests des règles Storage (storage.rules) sur l'émulateur local.
 import { assertSucceeds, assertFails } from "@firebase/rules-unit-testing";
-import { ref, uploadBytes, getBytes, deleteObject } from "firebase/storage";
+import { ref, uploadBytes, getBytes, getDownloadURL, listAll, deleteObject } from "firebase/storage";
 
 export async function storageTests(env, t) {
   const a = env.authenticatedContext("uidA").storage();
@@ -11,7 +11,10 @@ export async function storageTests(env, t) {
   const meta = { contentType: "application/pdf" };
 
   await t("fichier : envoi dans son dossier", assertSucceeds(uploadBytes(ref(a, "chat_files/uidA/1_cours.pdf"), small, meta)));
-  await t("fichier : lecture par un utilisateur connecté", assertSucceeds(getBytes(ref(c, "chat_files/uidA/1_cours.pdf"))));
+  await t("fichier : lien de téléchargement obtenu par l'auteur", assertSucceeds(getDownloadURL(ref(a, "chat_files/uidA/1_cours.pdf"))));
+  await t("fichier : lecture directe par un autre étudiant refusée", assertFails(getBytes(ref(c, "chat_files/uidA/1_cours.pdf"))));
+  await t("fichier : lister le dossier d'un autre refusé", assertFails(listAll(ref(c, "chat_files/uidA"))));
+  await t("fichier : lister toutes les pièces jointes refusé", assertFails(listAll(ref(c, "chat_files"))));
   await t("fichier : lecture par un visiteur refusée", assertFails(getBytes(ref(anon, "chat_files/uidA/1_cours.pdf"))));
   await t("fichier : envoi dans le dossier d'un autre refusé", assertFails(uploadBytes(ref(c, "chat_files/uidA/2_pirate.pdf"), small, meta)));
   await t("fichier : écraser un fichier refusé", assertFails(uploadBytes(ref(a, "chat_files/uidA/1_cours.pdf"), small, meta)));
