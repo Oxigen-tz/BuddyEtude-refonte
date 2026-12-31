@@ -7,6 +7,17 @@
 
 const CACHE = "buddyetude-v1";
 const SHELL = "/index.html";
+// Pages publiques pré-remplies à la compilation : elles ont leur propre HTML (titre, texte), qui ne
+// doit pas remplacer la page d'accueil de l'appli utilisée hors connexion.
+const PRERENDERED = /^\/(about|legal|privacy|etablissements|reviser)(\/|$)/i;
+const MAX_ASSETS = 200;
+
+// Chaque mise en ligne crée de nouveaux fichiers /assets/ : sans limite, les anciens restaient
+// sur l'appareil pour toujours. Les plus anciens partent en premier.
+async function trimAssets(cache) {
+  const assets = (await cache.keys()).filter((r) => new URL(r.url).pathname.startsWith("/assets/"));
+  await Promise.all(assets.slice(0, Math.max(0, assets.length - MAX_ASSETS)).map((r) => cache.delete(r)));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.add(SHELL)).catch(() => {}));
@@ -32,9 +43,9 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && !PRERENDERED.test(url.pathname)) {
             const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(SHELL, copy));
+            event.waitUntil(caches.open(CACHE).then((cache) => cache.put(SHELL, copy)).catch(() => {}));
           }
           return response;
         })
@@ -49,7 +60,7 @@ self.addEventListener("fetch", (event) => {
       caches.match(request).then((cached) => cached || fetch(request).then((response) => {
         if (response.ok) {
           const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
+          event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, copy).then(() => trimAssets(cache))).catch(() => {}));
         }
         return response;
       }))
