@@ -39,11 +39,9 @@ jobs:
       # Paramètres des fonctions pour les émulateurs (aucun e-mail réel n'est envoyé en local)
       - name: Configuration locale des fonctions
         run: |
-          printf 'APP_URL=https://buddyetude.com
-SMTP_USER=test@smtp.local
-' > functions/.env.local
-          printf 'SMTP_PASSWORD=emulator
-' > functions/.secret.local
+          echo "APP_URL=https://buddyetude.com" > functions/.env.local
+          echo "SMTP_USER=test@smtp.local" >> functions/.env.local
+          echo "SMTP_PASSWORD=emulator" > functions/.secret.local
 
       - name: Lint
         run: npm run lint
