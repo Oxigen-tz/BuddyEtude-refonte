@@ -233,14 +233,12 @@ export const AuthProvider = ({ children }) => {
     start().catch(() => {});
     setAuthDialogOpen(true);
   }, [start]);
-  const navigateToLogin = openLogin;
 
   return (
     <AuthContext.Provider value={{
       user,
       isAuthenticated,
       isLoadingAuth,
-      isLoadingPublicSettings: false,
       isAdmin,
       authError,
       connectionProblem,
@@ -255,7 +253,6 @@ export const AuthProvider = ({ children }) => {
       updateDisplayName,
       openLogin,
       loginCount,
-      navigateToLogin,
     }}>
       {children}
       <AuthDialog open={authDialogOpen} onOpenChange={setAuthDialogOpen} />
