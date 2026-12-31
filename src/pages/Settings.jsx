@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { getRequestAlertsEnabled, setRequestAlertsEnabled } from "@/lib/preferences";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import {
   User, Palette, Bell, Shield, Trash2, Loader2, Mail, Lock, KeyRound, BadgeCheck, ChevronRight,
@@ -559,14 +560,13 @@ export default function Settings() {
         </main>
       </div>
 
-      {showDeleteModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/60 backdrop-blur-sm animate-in fade-in p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="delete-title" className="bg-white dark:bg-ink-900 rounded-3xl p-6 shadow-lift w-full max-w-md border border-gray-100 dark:border-ink-700 animate-in zoom-in-95">
+      <Dialog open={showDeleteModal} onOpenChange={(open) => { if (!open && !isDeleting) setShowDeleteModal(false); }}>
+        <DialogContent className="block max-w-md bg-white dark:bg-ink-900 border-gray-100 dark:border-ink-700">
             <div className="w-12 h-12 bg-red-50 dark:bg-red-500/10 rounded-2xl flex items-center justify-center mb-4">
-              <Trash2 className="w-6 h-6 text-red-500" />
+              <Trash2 className="w-6 h-6 text-red-500" aria-hidden="true" />
             </div>
-            <h3 id="delete-title" className="font-display text-xl font-bold text-gray-900 dark:text-white mb-2">{t('settings.danger.modalTitle')}</h3>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4 leading-relaxed">{t('settings.danger.modalDesc')}</p>
+            <DialogTitle className="font-display text-xl font-bold text-gray-900 dark:text-white mb-2">{t('settings.danger.modalTitle')}</DialogTitle>
+            <DialogDescription className="text-sm text-gray-500 dark:text-gray-400 mb-4 leading-relaxed">{t('settings.danger.modalDesc')}</DialogDescription>
             <label className="text-sm font-medium text-gray-700 dark:text-gray-300" htmlFor="delete-confirm">
               {t('settings.danger.typeToConfirm', { word: confirmWord })}
             </label>
@@ -591,9 +591,8 @@ export default function Settings() {
                 {t('settings.danger.confirm')}
               </Button>
             </div>
-          </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

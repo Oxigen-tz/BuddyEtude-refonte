@@ -1,6 +1,7 @@
 // Textes de l'interface (français). Chargé avec l'application (langue par défaut) : voir src/i18n.js.
 export default {
     translation: {
+      common: { close: "Fermer" },
       notFound: {
         title: "Page introuvable",
         desc: "La page « {{page}} » n'existe pas.",
@@ -547,7 +548,7 @@ export default {
         secondaryCta: "Comment ça marche",
         trust: {
           free: "100 % gratuit",
-          verified: "Étudiants vérifiés",
+          verified: "Badge étudiant vérifié",
           europe: "Données hébergées en Europe"
         },
         mock: {
