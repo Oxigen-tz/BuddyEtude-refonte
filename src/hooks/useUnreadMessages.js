@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { arrayRemove, collection, onSnapshot, query, updateDoc, where } from "firebase/firestore";
+import { arrayRemove, collection, limit, onSnapshot, query, updateDoc, where } from "firebase/firestore";
 import { db } from "@/firebase/config";
 
 /**
@@ -22,7 +22,7 @@ export function useUnreadMessages(uid) {
     }
 
     const unsub = onSnapshot(
-      query(collection(db, "messages"), where("unreadBy", "array-contains", uid)),
+      query(collection(db, "messages"), where("unreadBy", "array-contains", uid), limit(200)),
       (snap) => {
         const byUid = {};
         snap.docs.forEach((d) => {
