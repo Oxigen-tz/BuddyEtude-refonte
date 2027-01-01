@@ -23,9 +23,12 @@ const toValue = (v) => {
 const write = (path, data) => fetch(`${FS}/${path}`, { method: "PATCH", headers: owner, body: JSON.stringify({ fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, toValue(v)])) }) });
 const list = async (collection) => ((await (await fetch(`${FS}/${collection}?pageSize=300`, { headers: owner })).json()).documents) || [];
 const get = async (path) => (await fetch(`${FS}/${path}`, { headers: owner })).json();
-async function createUser(email) {
+async function createUser(email, { verified = true } = {}) {
   const res = await fetch(`${AUTH}/accounts:signUp?key=fake`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password: "secret123", returnSecureToken: true }) });
-  return (await res.json()).localId;
+  const { localId } = await res.json();
+  // Adresse confirmée, comme après le clic dans l'e-mail de vérification
+  if (verified) await fetch(`${AUTH}/projects/${PROJECT}/accounts:update`, { method: "POST", headers: owner, body: JSON.stringify({ localId, emailVerified: true }) });
+  return localId;
 }
 async function waitForMails(predicate, expected, label) {
   for (let i = 0; i < 40; i++) {
@@ -305,10 +308,44 @@ await t("étudiant vérifié : messagerie perso refusée, code par e-mail, badge
   const profile = (await get(`users/${V}`)).fields;
   if (profile.verified_domain?.stringValue !== "etu.univ-test.fr") throw new Error("badge absent du profil");
   if (JSON.stringify(await get(`users/${V}/private/verification`)).includes("vera.test@")) throw new Error("adresse conservée après vérification");
-  // La même adresse ne peut pas vérifier un deuxième compte
-  const W = await createUser("walt@test.com");
-  const reuse = await call("requestStudentVerification", { email: "vera.test@etu.univ-test.fr" }, await idToken("walt@test.com"));
-  if (reuse.status === 200) throw new Error(`adresse réutilisée (${W})`);
+  // La même adresse (ou un alias +) ne vérifie pas un deuxième compte ; la réponse ne le révèle pas
+  await createUser("walt@test.com");
+  const reuse = await call("requestStudentVerification", { email: "vera.test+2@etu.univ-test.fr" }, await idToken("walt@test.com"));
+  if (reuse.status !== 200) throw new Error("la réponse révèle que l'adresse est déjà utilisée");
+  const [warning] = await waitForMails((f) => to(f) === "vera.test+2@etu.univ-test.fr", 1, "adresse déjà utilisée");
+  if (/\d{6}/.test(subject(warning.fields)) || /: \d{6}/.test(JSON.stringify(warning.fields.message))) throw new Error("code envoyé pour une adresse déjà utilisée");
+});
+
+await t("étudiant vérifié : plusieurs destinataires refusés, limite conservée après effacement", async () => {
+  const Y = await createUser("yann@test.com");
+  await write(`users/${Y}`, { display_name: "Yann", verified_domain: "etu.univ-test.fr" });
+  const token = await idToken("yann@test.com");
+  for (const email of ["a@x.fr,b@univ.fr", "<a@univ.fr>", '"a b"@univ.fr', "a@univ..fr"]) {
+    if ((await call("requestStudentVerification", { email }, token)).status !== 400) throw new Error(`accepté : ${email}`);
+  }
+  for (let i = 0; i < 5; i++) await call("requestStudentVerification", { email: `yann${i}@etu.univ-test.fr` }, token);
+  await call("deleteMyData", {}, token);
+  // Données effacées sans supprimer le compte : le badge part avec l'adresse, pas la limite
+  if ((await get(`users/${Y}`)).fields.verified_domain) throw new Error("badge conservé après effacement");
+  const more = await call("requestStudentVerification", { email: "yann9@etu.univ-test.fr" }, token);
+  if (!/too-many-codes/.test(JSON.stringify(more.body))) throw new Error(`limite contournée : ${JSON.stringify(more.body)}`);
+});
+
+await t("e-mail : aucune notification vers une adresse non confirmée", async () => {
+  const U = await createUser("victime@test.com", { verified: false });
+  await write(`requests/${[A, U].sort().join("_")}`, { from_uid: A, to_uid: U, from_name: "Alice", participants: [A, U].sort(), status: "pending" });
+  await sleep(3000);
+  if ((await list("mail")).some((d) => to(d.fields) === "victime@test.com")) throw new Error("e-mail envoyé");
+});
+
+await t("profil : matières mal formées retirées par le serveur", async () => {
+  await write("users/malforme", { display_name: "Mal", subjects: [null, 3, { name: { a: 1 } }, { name: "x".repeat(200) }, "Maths", { name: "Droit", level: "avance", bourrage: "y" }] });
+  for (let i = 0; i < 30; i++) {
+    const values = (await get("users/malforme")).fields.subjects.arrayValue.values || [];
+    if (values.length === 2 && values[0].stringValue === "Maths" && Object.keys(values[1].mapValue.fields).sort().join() === "level,name") return;
+    await sleep(300);
+  }
+  throw new Error("matières non nettoyées");
 });
 
 await t("étudiant vérifié : la limite d'essais tient face à des appels simultanés", async () => {
@@ -370,6 +407,16 @@ await t("appel : compte banni refusé", async () => {
   const { status, body } = await call("createCallToken", { type: "pair", id: pair }, await idToken("alice@test.com"));
   await fetch(`${FS}/bans/${A}`, { method: "DELETE", headers: owner });
   if (status === 200 || body.error?.message !== "not-allowed") throw new Error(`${status} ${JSON.stringify(body)}`);
+});
+await t("appel : profil à corriger ou groupe d'une seule personne refusés", async () => {
+  const token = await idToken("alice@test.com");
+  await write(`moderation/${A}`, { fix_required: ["name"] });
+  const fix = await call("createCallToken", { type: "pair", id: pair }, token);
+  await fetch(`${FS}/moderation/${A}`, { method: "DELETE", headers: owner });
+  if (fix.body.error?.message !== "not-allowed") throw new Error(`à corriger : ${JSON.stringify(fix.body)}`);
+  await write("groups/g-seul", { owner_uid: A, members: [A], name: "Seul" });
+  const alone = await call("createCallToken", { type: "group", id: "g-seul" }, token);
+  if (alone.body.error?.message !== "not-allowed") throw new Error(`groupe : ${JSON.stringify(alone.body)}`);
 });
 await t("appel : paramètres invalides refusés", async () => {
   const { body } = await call("createCallToken", { type: "x", id: "../../" }, await idToken("alice@test.com"));

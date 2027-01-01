@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { readProfile } from "@/lib/readDoc";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { useTranslation } from "react-i18next";
@@ -40,7 +41,7 @@ export default function Student() {
         if (cancelled) return;
         setMySubjects(normalizeSubjects(me.data()?.subjects).map((s) => s.name.toLowerCase()));
         if (!other.exists() || other.data().banned) setState({ status: "missing" });
-        else setState({ status: "ready", profile: { id, ...other.data() } });
+        else setState({ status: "ready", profile: readProfile(other) });
       })
       // Profil masqué (règles) ou erreur réseau
       .catch(() => { if (!cancelled) setState({ status: "missing" }); });

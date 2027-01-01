@@ -2,6 +2,11 @@
 export default {
     translation: {
       common: { close: "Close" },
+      pageError: {
+        title: "This page ran into a problem",
+        desc: "The rest of the site still works. Reload the page; if it happens again, contact us.",
+        retry: "Reload the page"
+      },
       notFound: {
         title: "Page not found",
         desc: "The page \"{{page}}\" does not exist.",

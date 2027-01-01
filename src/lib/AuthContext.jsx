@@ -182,7 +182,7 @@ export const AuthProvider = ({ children }) => {
     const result = await authSdk.createUserWithEmailAndPassword(auth, email.trim(), password);
     await authSdk.updateProfile(result.user, { displayName: name.trim() });
     // Le profil a pu être créé juste avant (à la détection de la connexion) sans le nom saisi
-    await firestore.setDoc(firestore.doc(db, 'users', result.user.uid), { display_name: name.trim(), full_name: name.trim() }, { merge: true }).catch(() => {});
+    await firestore.setDoc(firestore.doc(db, 'users', result.user.uid), { display_name: name.trim() }, { merge: true }).catch(() => {});
     await authSdk.sendEmailVerification(result.user, verificationSettings()).catch(() => {});
     setUser(toAppUser(auth.currentUser));
     return afterLogin(fb, result);
@@ -221,6 +221,14 @@ export const AuthProvider = ({ children }) => {
 
   const logout = async () => {
     const fb = await start();
+    // Avant la déconnexion (il faut encore les droits du compte) ; 3 s au plus, sans la bloquer
+    const uid = fb.auth.currentUser?.uid;
+    if (uid) {
+      await Promise.race([
+        import('@/lib/push').then((push) => push.disablePushOnLogout(uid)),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]).catch(() => {});
+    }
     fb.sessionGuard.allowSessionRemoval(); // déconnexion voulue : la session enregistrée part
     clearRetries();
     await fb.authSdk.signOut(fb.auth);

@@ -114,6 +114,11 @@ export async function syncPushToken(uid) {
   await saveToken(uid, token);
 }
 
+// Déconnexion : cet appareil ne doit plus afficher les messages du compte (ordinateur partagé)
+export async function disablePushOnLogout(uid) {
+  if (readLocalToken(uid)) await disablePush(uid);
+}
+
 export async function disablePush(uid) {
   const token = readLocalToken(uid);
   if (token) await setDoc(pushRef(uid), { tokens: arrayRemove(token) }, { merge: true });

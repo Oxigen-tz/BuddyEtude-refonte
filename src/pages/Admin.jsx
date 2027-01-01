@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { collection, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
+import { readFeedback, readReport } from "@/lib/readDoc";
+import { collection, doc, limit, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { ShieldAlert, Ban, CheckCircle2, Star, Loader2, UserSearch } from "lucide-react";
@@ -31,13 +32,13 @@ export default function Admin() {
   useEffect(() => {
     if (!isAdmin) { setLoading(false); return; }
     const unsubReports = onSnapshot(
-      query(collection(db, "reports"), where("status", "==", "pending"), orderBy("createdAt", "desc")),
-      (snap) => { setReports(snap.docs.map((d) => ({ id: d.id, ...d.data() }))); setLoading(false); },
+      query(collection(db, "reports"), where("status", "==", "pending"), orderBy("createdAt", "desc"), limit(200)),
+      (snap) => { setReports(snap.docs.map(readReport)); setLoading(false); },
       (error) => { console.error(error); setLoading(false); }
     );
     const unsubFeedback = onSnapshot(
-      query(collection(db, "feedback"), where("rating", "<=", 2)),
-      (snap) => setFeedback(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      query(collection(db, "feedback"), where("rating", "<=", 2), limit(200)),
+      (snap) => setFeedback(snap.docs.map(readFeedback)),
       (error) => console.error(error)
     );
     return () => { unsubReports(); unsubFeedback(); };
@@ -55,10 +56,14 @@ export default function Admin() {
   const ban = async (report) => {
     setBusyId(report.id);
     try {
+      // bans/<uid> d'abord, dans le même lot que le signalement : le bannissement tient même si la
+      // personne vient de supprimer son profil (la mise à jour du profil échouerait seule)
       const batch = writeBatch(db);
-      batch.update(doc(db, "users", report.reported_uid), { banned: true, profile_visible: false });
+      batch.set(doc(db, "bans", report.reported_uid), { since: serverTimestamp() });
       batch.update(doc(db, "reports", report.id), { status: "banned", handledAt: serverTimestamp(), handledBy: user.uid });
       await batch.commit();
+      await updateDoc(doc(db, "users", report.reported_uid), { banned: true, profile_visible: false })
+        .catch((error) => { if (error.code !== "not-found" && error.code !== "permission-denied") throw error; });
       toast.success(t('admin.toast.banned', { name: report.reported_user_name }));
     } catch (error) {
       console.error(error);

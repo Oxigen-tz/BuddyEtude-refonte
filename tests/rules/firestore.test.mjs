@@ -3,7 +3,7 @@
 import { assertSucceeds, assertFails } from "@firebase/rules-unit-testing";
 import {
   doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query, where, getDocs,
-  serverTimestamp, arrayRemove, writeBatch, orderBy, limit,
+  serverTimestamp, arrayRemove, arrayUnion, deleteField, writeBatch, orderBy, limit,
 } from "firebase/firestore";
 
 export async function firestoreTests(env, t) {
@@ -224,7 +224,7 @@ export async function firestoreTests(env, t) {
   const fileMsg = (fileUrl) => ({ chatId: pqId, participants: pq, senderUid: P, text: "", unreadBy: [Q], fileUrl, fileType: "application/pdf", fileName: "cours.pdf" });
   await t("pièce jointe : lien « javascript: » refusé", assertFails(addDoc(collection(p, "messages"), fileMsg("javascript:alert(1)"))));
   await t("pièce jointe : lien vers un site tiers refusé", assertFails(addDoc(collection(p, "messages"), fileMsg("https://evil.example/cours.pdf"))));
-  await t("pièce jointe : fichier de notre stockage accepté", assertSucceeds(addDoc(collection(p, "messages"), fileMsg("https://firebasestorage.googleapis.com/v0/b/x/o/chat_files%2Fa.pdf?alt=media"))));
+  await t("pièce jointe : fichier de notre stockage accepté", assertSucceeds(addDoc(collection(p, "messages"), fileMsg(`https://firebasestorage.googleapis.com/v0/b/buddyetude.firebasestorage.app/o/chat_files%2F${P}%2Fa.pdf?alt=media`))));
   await t("bannissement : profil supprimé puis recréé refusé", assertFails(setDoc(doc(rb, "users", RB), { display_name: "Rebanni" })));
   await t("bannissement : bans/ illisible et non modifiable", assertFails(deleteDoc(doc(rb, "bans", RB))));
   await t("profil : présentation géante refusée", assertFails(setDoc(doc(p, "users", P), { bio: "x".repeat(5000) }, { merge: true })));
@@ -238,6 +238,82 @@ export async function firestoreTests(env, t) {
   await t("demande : faux nom d'expéditeur refusé", assertFails(setDoc(doc(p, "requests", pr.join("_")), { ...reqPR, from_name: "Équipe BuddyEtude" })));
   await t("demande : avec son vrai nom acceptée", assertSucceeds(setDoc(doc(p, "requests", pr.join("_")), { ...reqPR, from_name: "Paul" })));
   await t("session : lien d'appel « javascript: » refusé", assertFails(addDoc(collection(p, "sessions"), { organizer_uid: P, participants: pq, status: "planned", title: "x", meeting_url: "javascript:alert(1)" })));
+
+  // ------------------------------------------------------------ Données mal formées ou en trop (01/01/2027)
+  const mal = { a: 1 };
+  const own = (data) => setDoc(doc(p, "users", P), data, { merge: true });
+  const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+  await t("types : 30 matières valides acceptées", assertSucceeds(own({ subjects: many(30, (i) => ({ name: `Matière ${i}`, level: "avance" })), goals: many(20, (i) => `Objectif ${i}`), availability: ["Matin", "Après-midi", "Soir", "Week-end"] })));
+  await t("types : enregistrement complet du formulaire accepté", assertSucceeds(own({
+    uid: P, display_name: "Paul", bio: "", city: "Lyon", city_source: "list", school: "IUT", school_source: "other", school_checked: false, level: "licence", study_style: "visuel",
+    subjects: [{ name: "Maths", level: "debutant" }], goals: many(20, (i) => `Objectif ${i}`), availability: ["Matin", "Après-midi", "Soir", "Week-end"], is_online: true, is_in_person: false, mentor_available: true, photo_url: "",
+    read_receipts: true, profile_complete: true, profile_visible: true, updatedAt: new Date().toISOString() })));
+  await t("types : objectif géant refusé", assertFails(own({ goals: ["x".repeat(5000)] })));
+  await t("types : plus de 30 matières refusées", assertFails(own({ subjects: many(31, (i) => `M${i}`) })));
+  await t("types : objectif objet refusé", assertFails(own({ goals: [mal] })));
+  await t("types : champ inconnu dans le profil refusé", assertFails(own({ remplissage: "x" })));
+  await t("types : champ id dans le profil refusé", assertFails(own({ id: mal })));
+  await t("types : nom réservé espacé refusé", assertFails(own({ display_name: "M o d é r a t i o n" })));
+  await t("types : nom réservé aux accents décomposés refusé", assertFails(own({ display_name: "Mode\u0301rateur" })));
+  await t("types : nom réservé dans full_name refusé", assertFails(own({ full_name: "Administrateur" })));
+  await seed((db) => setDoc(doc(db, "users", "uidAncien"), { display_name: "Ancien", full_name: "Ancien Nom", email: "x@test.com", vieux_champ: 1, subjects: [3], profile_visible: true }));
+  const old = as("uidAncien");
+  await t("ancien profil : les anciens champs ne bloquent pas l'enregistrement", assertSucceeds(updateDoc(doc(old, "users", "uidAncien"), { email: deleteField(), full_name: deleteField(), city: "Lyon" })));
+  const pMsg = (extra) => addDoc(collection(p, "messages"), { chatId: pqId, participants: pq, senderUid: P, text: "ok", unreadBy: [Q], ...extra });
+  await t("types : texte de message objet refusé", assertFails(pMsg({ text: mal })));
+  await t("types : champ en trop dans un message refusé", assertFails(pMsg({ id: "autre" })));
+  await t("types : date de message choisie par le client refusée", assertFails(pMsg({ createdAt: new Date(2040, 1, 1) })));
+  await t("pièce jointe : fichier d'un autre projet Firebase refusé", assertFails(addDoc(collection(p, "messages"), fileMsg(`https://firebasestorage.googleapis.com/v0/b/pirate.appspot.com/o/chat_files%2F${P}%2Fa.pdf`))));
+  await t("pièce jointe : fichier d'un autre étudiant refusé", assertFails(addDoc(collection(p, "messages"), fileMsg(`https://firebasestorage.googleapis.com/v0/b/buddyetude.firebasestorage.app/o/chat_files%2F${Q}%2Fa.pdf`))));
+  const pSes = (extra) => addDoc(collection(p, "sessions"), { organizer_uid: P, buddy_uid: Q, participants: pq, status: "planned", title: "x", start_at: new Date(2030, 1, 1), duration_minutes: 60, mode: "en_ligne", createdAt: serverTimestamp(), ...extra });
+  let pS;
+  await t("types : session de l'app acceptée", assertSucceeds(pSes({}).then((r) => { pS = r; })));
+  await t("types : durée objet refusée", assertFails(pSes({ duration_minutes: mal })));
+  await t("types : date de session texte refusée", assertFails(pSes({ start_at: "demain" })));
+  const fb = (about_uid) => setDoc(doc(p, "feedback", `${pS.id}_${P}`), { sessionId: pS.id, from_uid: P, about_uid, rating: 1 });
+  await t("avis : sur un étudiant absent de la session refusé", assertFails(fb(A)));
+  await t("avis : sur un objet refusé", assertFails(fb(mal)));
+  await t("avis : sur l'autre participant accepté", assertSucceeds(fb(Q)));
+  const rep = (extra) => addDoc(collection(p, "reports"), { reporter_uid: P, reported_uid: Q, reported_user_name: "Quentin", reason: "spam", details: "", status: "pending", createdAt: serverTimestamp(), ...extra });
+  await t("signalement : nom objet refusé", assertFails(rep({ reported_user_name: mal })));
+  await t("signalement : identifiant avec « / » refusé", assertFails(rep({ reported_uid: "x/private/settings" })));
+  await t("signalement : champ id refusé", assertFails(rep({ id: "autre" })));
+  await t("demande : champ id refusé", assertFails(setDoc(doc(p, "requests", [A, P].sort().join("_")), { from_uid: P, to_uid: A, participants: [A, P].sort(), status: "pending", from_name: "Paul", id: "autre" })));
+  // Groupe : noms et messages
+  const gp = doc(collection(p, "groups"));
+  await t("groupe : nom de membre réservé refusé", assertFails(setDoc(doc(collection(p, "groups")), { name: "G", owner_uid: P, members: [P], member_names: { [P]: "Modération BuddyEtude" } })));
+  await t("groupe : date objet refusée", assertFails(setDoc(doc(collection(p, "groups")), { name: "G", owner_uid: P, members: [P], createdAt: mal })));
+  await t("groupe : création (app)", assertSucceeds(setDoc(gp, { name: "G", subject: "", owner_uid: P, members: [P], member_names: { [P]: "Paul" }, createdAt: serverTimestamp() })));
+  await t("groupe : ajout sous un nom réservé refusé", assertFails(updateDoc(gp, { members: arrayUnion(Q), [`member_names.${Q}`]: "Modérateur" })));
+  await t("groupe : ajout (app)", assertSucceeds(updateDoc(gp, { members: arrayUnion(Q), [`member_names.${Q}`]: "Quentin" })));
+  await t("groupe : renommer un membre présent refusé", assertFails(updateDoc(gp, { [`member_names.${Q}`]: "Autre" })));
+  await t("groupe : expéditeur objet refusé", assertFails(addDoc(collection(p, "groups", gp.id, "messages"), { senderUid: P, senderName: mal, text: "x" })));
+  const qg = doc(as(Q), "groups", gp.id);
+  await t("groupe : quitter en renommant les autres refusé", assertFails(updateDoc(qg, { members: arrayRemove(Q), member_names: { [P]: "Pirate" } })));
+  await t("groupe : quitter (app)", assertSucceeds(updateDoc(qg, { members: arrayRemove(Q), [`member_names.${Q}`]: deleteField() })));
+  // Tableau blanc : élément vérifié dès sa création
+  await setDoc(doc(p, "whiteboards", pqId), { participants: pq, pageCount: 1, createdAt: serverTimestamp() });
+  const st = (data) => addDoc(collection(p, "whiteboards", pqId, "strokes"), { uid: P, page: 0, createdAt: serverTimestamp(), ...data });
+  await t("élément : texte complet de l'app accepté", assertSucceeds(st({ tool: "text", text: "a", x: 1, y: 1, color: "ink", fontSize: 24, fontFamily: "sans", bold: false, italic: false, underline: false, align: "left" })));
+  await t("élément : gomme acceptée", assertSucceeds(st({ tool: "eraser", color: "ink", width: 6, points: [1, 2] })));
+  await t("élément : texte géant refusé", assertFails(st({ tool: "text", text: "a".repeat(1001), x: 1, y: 1 })));
+  await t("élément : position objet refusée", assertFails(st({ tool: "text", text: "a", x: mal, y: 1 })));
+  await t("élément : champ inconnu refusé", assertFails(st({ tool: "pen", points: [1, 2], remplissage: "x" })));
+  await t("tableau : ancienne image remplacée refusée", assertFails(updateDoc(doc(p, "whiteboards", pqId), { image: "https://pisteur.example/x.png" })));
+  // Ancien binôme ou banni : plus de nouveau contenu par modification d'un ancien message
+  let vieux;
+  await t("message : envoi avant bannissement", assertSucceeds(pMsg({}).then((r) => { vieux = r; })));
+  await seed((db) => setDoc(doc(db, "bans", P), { since: "test" }));
+  await t("banni : ne réécrit plus ses anciens messages", assertFails(updateDoc(doc(p, "messages", vieux.id), { text: "nouveau contenu" })));
+  await seed((db) => deleteDoc(doc(db, "bans", P)));
+  await t("message : modifiable une fois débanni", assertSucceeds(updateDoc(doc(p, "messages", vieux.id), { text: "corrigé", isEdited: true })));
+  await seed((db) => setDoc(doc(db, "requests", pqId), { status: "pending" }, { merge: true }));
+  await t("ancien binôme : ne réécrit plus ses anciens messages", assertFails(updateDoc(doc(p, "messages", vieux.id), { text: "nouveau contenu" })));
+  await seed((db) => setDoc(doc(db, "requests", pqId), { status: "accepted" }, { merge: true }));
+  await t("compteurs anti-abus : inaccessibles aux étudiants", assertFails(setDoc(doc(p, "limits", P), { requests: [] })));
+  await t("bannissement : la modération bannit sans profil existant", assertSucceeds(setDoc(doc(admin, "bans", "uidParti"), { since: serverTimestamp() })));
+  await t("bannissement : un étudiant ne bannit personne", assertFails(setDoc(doc(p, "bans", Q), { since: serverTimestamp() })));
+  await t("bannissement : profil impossible à recréer", assertFails(setDoc(doc(as("uidParti"), "users", "uidParti"), { display_name: "Retour" })));
 
   // ------------------------------------------------------------ Modération des profils
   const M = "uidMarc", N = "uidNina";
@@ -258,6 +334,7 @@ export async function firestoreTests(env, t) {
   await t("modération : l'étudiant ne lève pas ses mesures", assertFails(setDoc(doc(mk, "moderation", M), { bio_locked: false }, { merge: true })));
   await t("modération : présentation bloquée, réécriture refusée", assertFails(setDoc(doc(mk, "users", M), { bio: "Achetez mes cours !" }, { merge: true })));
   await t("modération : photo bloquée, nouvelle photo refusée", assertFails(setDoc(doc(mk, "users", M), { photo_url: "https://lh3.googleusercontent.com/a/y" }, { merge: true })));
+  await t("modération : présentation bloquée, recopie dans les objectifs refusée", assertFails(setDoc(doc(mk, "users", M), { goals: ["Achetez mes cours !"] }, { merge: true })));
   await t("modération : le reste du profil reste modifiable", assertSucceeds(setDoc(doc(mk, "users", M), { city: "Lyon" }, { merge: true })));
   await t("modération : recréer son profil ne lève pas le blocage", assertFails((async () => {
     await deleteDoc(doc(mk, "users", M));

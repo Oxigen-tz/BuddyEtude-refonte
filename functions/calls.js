@@ -4,7 +4,9 @@
 const crypto = require("node:crypto");
 
 const DAILY_API = process.env.DAILY_API_BASE || "https://api.daily.co/v1";
-const CALL_DURATION_S = 4 * 3600;   // une salle et un jeton restent valables 4 h
+const CALL_DURATION_S = 4 * 3600;   // une salle reste valable 4 h
+// Le jeton ne sert qu'à entrer : court, pour qu'un ancien binôme ou un banni ne puisse pas revenir
+const TOKEN_DURATION_S = 15 * 60;
 const MAX_PARTICIPANTS = { pair: 4, session: 4, group: 8 };
 
 // Nom de salle stable et non devinable pour un contexte donné (lettres, chiffres, tirets)
@@ -44,7 +46,7 @@ async function ensureRoom(apiKey, { type, id }, { now = Date.now(), fetchImpl = 
 async function createToken(apiKey, { roomName, userName, now = Date.now() }, fetchImpl = fetch) {
   const { status, data } = await daily(apiKey, "/meeting-tokens", {
     method: "POST",
-    body: { properties: { room_name: roomName, user_name: (userName || "Étudiant").slice(0, 60), exp: Math.floor(now / 1000) + CALL_DURATION_S } },
+    body: { properties: { room_name: roomName, user_name: (userName || "Étudiant").slice(0, 60), exp: Math.floor(now / 1000) + TOKEN_DURATION_S } },
   }, fetchImpl);
   if (status !== 200 || !data?.token) throw new Error(`Daily token ${status}: ${JSON.stringify(data).slice(0, 200)}`);
   return data.token;

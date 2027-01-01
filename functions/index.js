@@ -33,6 +33,7 @@ const { getAuth } = require("firebase-admin/auth");
 const { getMessaging } = require("firebase-admin/messaging");
 const crypto = require("node:crypto");
 const calls = require("./calls");
+const { screenProfile, scanText } = require("./screening");
 
 initializeApp();
 const db = getFirestore();
@@ -62,6 +63,10 @@ async function recipientEmail(uid) {
       db.doc(`users/${uid}/private/settings`).get(),
     ]);
     if (!user.email || user.disabled) return null;
+    // Adresse jamais confirmée : on n'y écrit pas. Sinon, s'inscrire avec l'adresse de quelqu'un
+    // d'autre suffisait à lui envoyer des e-mails BuddyEtude.
+    const federated = user.providerData.some((p) => ["google.com", "microsoft.com"].includes(p.providerId));
+    if (!user.emailVerified && !federated) return null;
     if (settings.exists && settings.get("email_notifications") === false) return null;
     return user.email;
   } catch (error) {
@@ -127,25 +132,53 @@ const formatStart = (ts) => ts?.toDate?.().toLocaleString("fr-FR", {
 // Même valeur que src/lib/safety.js (le site prévient avant d'atteindre la limite).
 const REQUESTS_PER_DAY = 15;
 
-async function withinRequestQuota(uid, now = Date.now()) {
-  const ref = db.doc(`users/${uid}/private/quota`);
+// Autres limites par 24 h, très au-dessus d'un usage normal
+const SESSIONS_PER_DAY = 20;
+const GROUPS_PER_DAY = 10;
+const REPORTS_PER_DAY = 20;
+const CALLS_PER_DAY = 60;
+
+// Compteurs dans limits/<clé>, fermé aux clients par les règles. Ils étaient dans les données
+// privées du profil : « supprimer mes données » (sans supprimer le compte) les remettait à zéro.
+// Renvoie false si la limite est atteinte. Effacés par la purge quotidienne après 2 jours.
+async function withinQuota(key, counter, max, now = Date.now()) {
+  const ref = db.doc(`limits/${key}`);
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    const recent = (snap.exists ? snap.get("requests") || [] : []).filter((ms) => ms > now - DAY_MS);
-    if (recent.length >= REQUESTS_PER_DAY) return false;
-    tx.set(ref, { requests: [...recent, now] }, { merge: true });
+    const recent = ((snap.exists && snap.get(counter)) || []).filter((ms) => ms > now - DAY_MS);
+    if (recent.length >= max) return false;
+    tx.set(ref, { [counter]: [...recent, now], updatedAt: now }, { merge: true });
     return true;
   });
+}
+
+// Document créé au-delà de la limite : supprimé, sans prévenir personne
+async function removeOverQuota(event, uid, counter, max) {
+  // Sans auteur : ancien document ou écriture du serveur (les règles imposent un auteur)
+  if (!uid || await withinQuota(uid, counter, max)) return false;
+  logger.warn("Limite quotidienne atteinte : document supprimé", { uid, counter });
+  await event.data.ref.delete();
+  return true;
+}
+
+exports.onGroupCreated = onDocumentCreated("groups/{groupId}", async (event) => {
+  if (event.data) await removeOverQuota(event, event.data.get("owner_uid"), "groups", GROUPS_PER_DAY);
+});
+exports.onReportCreated = onDocumentCreated("reports/{reportId}", async (event) => {
+  if (event.data) await removeOverQuota(event, event.data.get("reporter_uid"), "reports", REPORTS_PER_DAY);
+});
+
+// Les deux étudiants sont toujours binômes (demande acceptée)
+async function areBuddies(participants) {
+  if (!Array.isArray(participants) || participants.length !== 2) return false;
+  const req = await db.doc(`requests/${[...participants].sort().join("_")}`).get();
+  return req.exists && req.get("status") === "accepted";
 }
 
 exports.onRequestCreated = onDocumentCreated("requests/{pairId}", async (event) => {
   const r = event.data?.data();
   if (!r || r.status !== "pending") return;
-  if (!(await withinRequestQuota(r.from_uid))) {
-    logger.warn("Limite de demandes atteinte : demande supprimée", { from: r.from_uid });
-    await event.data.ref.delete();
-    return;
-  }
+  if (await removeOverQuota(event, r.from_uid, "requests", REQUESTS_PER_DAY)) return;
   const from = r.from_name || "Un étudiant";
   const isHelp = r.kind === "help";
   const to = await recipientEmail(r.to_uid);
@@ -239,6 +272,7 @@ function callLinkOf(s, sessionId) {
 exports.onSessionCreated = onDocumentCreated("sessions/{sessionId}", async (event) => {
   const s = event.data?.data();
   if (!s || s.status !== "planned") return;
+  if (await removeOverQuota(event, s.organizer_uid, "sessions", SESSIONS_PER_DAY)) return;
   const otherUid = (s.participants || []).find((p) => p !== s.organizer_uid);
   const to = await recipientEmail(otherUid);
   const organizer = await displayNameOf(s.organizer_uid, "Ton binôme");
@@ -261,13 +295,15 @@ exports.sessionReminders = onSchedule({ schedule: "every 15 minutes", timeZone: 
     .where("start_at", "<=", Timestamp.fromMillis(now + 24 * 3600 * 1000))
     .get();
 
-  for (const docSnap of snap.docs) {
+  const remind = async (docSnap) => {
     const s = docSnap.data();
     const minutesLeft = (s.start_at.toMillis() - now) / 60000;
     let kind = null;
     if (minutesLeft <= 60 && !s.reminder1h) kind = "1h";
     else if (minutesLeft > 60 && !s.reminder24h) kind = "24h";
-    if (!kind) continue;
+    if (!kind) return;
+    // Binôme retiré ou bloqué depuis : la session ne donne plus lieu à des e-mails
+    if (!(await areBuddies(s.participants))) return;
 
     await docSnap.ref.update(kind === "1h" ? { reminder1h: true, reminder24h: true } : { reminder24h: true });
     const lines = [`« ${s.title} » ${kind === "1h" ? "commence dans moins d'une heure" : "a lieu demain"} : ${formatStart(s.start_at)}.`];
@@ -280,6 +316,10 @@ exports.sessionReminders = onSchedule({ schedule: "every 15 minutes", timeZone: 
         renderEmail({ title: "Rappel de session ⏰", lines, ctaLabel: "Voir la session", ctaPath: "/Sessions" }));
       await sendPush(uid, { title: `Rappel : ${s.title}`, body: kind === "1h" ? "Commence dans moins d'une heure" : `Demain, ${formatStart(s.start_at)}`, link: "/Sessions", tag: `session-${docSnap.id}` });
     }
+  };
+  // Une session qui pose problème n'empêche pas les rappels des autres
+  for (const docSnap of snap.docs) {
+    await remind(docSnap).catch((error) => logger.error("Rappel non envoyé", { session: docSnap.id, error: error.message }));
   }
   logger.info(`Rappels vérifiés : ${snap.size} session(s) dans les 24 h`);
 });
@@ -370,7 +410,8 @@ async function buildPublicPreview() {
     if (priv.get("age_bracket") === "under15") continue;
     const subjects = (d.get("subjects") || [])
       .map((s) => (typeof s === "string" ? { name: s } : { name: s?.name, level: s?.level }))
-      .filter((s) => typeof s.name === "string" && s.name.trim())
+      // Affiché aux visiteurs : ni mot repéré par la modération, ni lien, ni coordonnées
+      .filter((s) => typeof s.name === "string" && /^[\p{L}\p{N} '’&()+,-]{2,40}$/u.test(s.name.trim()) && !scanText(s.name).length)
       .slice(0, 3)
       .map((s) => ({ name: s.name.trim().slice(0, 40), ...(typeof s.level === "string" ? { level: s.level } : {}) }));
     if (!subjects.length) continue;
@@ -424,14 +465,16 @@ exports.onProfileFixed = onDocumentWritten("users/{uid}", async (event) => {
 // repérés (insulte, haine, sexuel, drogue, publicité ou coordonnées) sont notés dans screening/<uid>,
 // lisible par la modération seule. Aucune sanction automatique : le profil remonte en tête de la
 // page Modération. Plus rien de repéré : la fiche est retirée.
-const { screenProfile } = require("./screening");
 exports.onProfileScreened = onDocumentWritten("users/{uid}", async (event) => {
   if (!event.data?.after.exists) return;
   const before = event.data.before.exists ? event.data.before.data() : {};
   const after = event.data.after.data();
-  if (event.data.before.exists && before.display_name === after.display_name && before.bio === after.bio) return;
+  // Objectifs et matières sont aussi des textes libres, visibles sur le profil
+  const freeText = (d) => [d.bio, ...[d.goals, d.subjects].flatMap((l) => (Array.isArray(l) ? l : []).map((x) => (typeof x === "string" ? x : x?.name)))]
+    .filter((x) => typeof x === "string" && x).join("\n");
+  if (event.data.before.exists && before.display_name === after.display_name && freeText(before) === freeText(after)) return;
   const ref = db.doc(`screening/${event.params.uid}`);
-  const result = screenProfile({ display_name: after.display_name, bio: after.bio });
+  const result = screenProfile({ display_name: after.display_name, bio: freeText(after) });
   if (!result) {
     await ref.delete().catch(() => {});
     return;
@@ -439,10 +482,27 @@ exports.onProfileScreened = onDocumentWritten("users/{uid}", async (event) => {
   await ref.set({
     hits: result,
     name: String(after.display_name || "").slice(0, 60),
-    bio: String(after.bio || "").slice(0, 400),
+    bio: freeText(after).slice(0, 400),
     at: FieldValue.serverTimestamp(),
     reviewed: false,
   });
+});
+
+// Matières d'un profil : les règles Firestore ne peuvent pas vérifier chaque élément de la liste
+// (limite d'expressions). Les entrées mal formées ou trop longues sont retirées ici.
+exports.onProfileCleaned = onDocumentWritten("users/{uid}", async (event) => {
+  const subjects = event.data?.after.exists ? event.data.after.get("subjects") : undefined;
+  if (subjects === undefined) return;
+  const isName = (v) => typeof v === "string" && v.trim() && v.length <= 80;
+  const clean = (Array.isArray(subjects) ? subjects : []).slice(0, 30).flatMap((s) => {
+    if (isName(s)) return [s];
+    if (!isName(s?.name)) return [];
+    return [{ name: s.name, ...(typeof s.level === "string" && s.level.length <= 20 ? { level: s.level } : {}) }];
+  });
+  const same = Array.isArray(subjects) && clean.length === subjects.length && subjects.every((s, i) => typeof s === "string"
+    || (Object.keys(s).length === Object.keys(clean[i]).length));
+  // lastUpdateTime : si le profil a changé entre-temps, c'est l'événement suivant qui fera foi
+  if (!same) await event.data.after.ref.update({ subjects: clean }, { lastUpdateTime: event.data.after.updateTime }).catch((e) => logger.warn("Matières non nettoyées", { uid: event.params.uid, error: e.message }));
 });
 
 exports.onBanChanged = onDocumentWritten("users/{uid}", async (event) => {
@@ -489,7 +549,9 @@ exports.createCallToken = onCall({ secrets: [DAILY_API_KEY] }, async (request) =
   }
 
   // Compte banni : plus d'appel non plus (les règles Firestore ne s'appliquent pas ici)
-  if ((await db.doc(`bans/${uid}`).get()).exists) throw new HttpsError("permission-denied", "not-allowed");
+  // ou profil à corriger : mêmes refus que notBanned() dans firestore.rules
+  const [ban, moderation, me] = await db.getAll(db.doc(`bans/${uid}`), db.doc(`moderation/${uid}`), db.doc(`users/${uid}`));
+  if (ban.exists || me.get("banned") === true || (moderation.get("fix_required") || []).length) throw new HttpsError("permission-denied", "not-allowed");
 
   let title = "";
   if (type === "pair") {
@@ -498,20 +560,20 @@ exports.createCallToken = onCall({ secrets: [DAILY_API_KEY] }, async (request) =
     title = req.get("from_uid") === uid ? req.get("to_name") : req.get("from_name");
   } else if (type === "group") {
     const group = await db.doc(`groups/${id}`).get();
-    if (!group.exists || !(group.get("members") || []).includes(uid)) throw new HttpsError("permission-denied", "not-allowed");
+    // Seul dans son groupe : personne à appeler (et du temps d'appel facturé)
+    if (!group.exists || !(group.get("members") || []).includes(uid) || group.get("members").length < 2) throw new HttpsError("permission-denied", "not-allowed");
     title = group.get("name");
   } else {
     const session = await db.doc(`sessions/${id}`).get();
     if (!session.exists || !(session.get("participants") || []).includes(uid) || session.get("status") !== "planned") throw new HttpsError("permission-denied", "not-allowed");
     // Binôme retiré ou bloqué depuis : la session prévue ne donne plus accès à l'appel
-    const buddies = await db.doc(`requests/${[...session.get("participants")].sort().join("_")}`).get();
-    if (!buddies.exists || buddies.get("status") !== "accepted") throw new HttpsError("permission-denied", "not-allowed");
+    if (!(await areBuddies(session.get("participants")))) throw new HttpsError("permission-denied", "not-allowed");
     title = session.get("title");
   }
 
   const apiKey = (DAILY_API_KEY.value() || "").trim();
   if (!apiKey) throw new HttpsError("failed-precondition", "calls-not-configured");
-  const me = await db.doc(`users/${uid}`).get();
+  if (!(await withinQuota(uid, "calls", CALLS_PER_DAY))) throw new HttpsError("resource-exhausted", "calls-unavailable");
   try {
     const room = await calls.ensureRoom(apiKey, { type, id });
     const token = await calls.createToken(apiKey, { roomName: room.name, userName: me.get("display_name") });
@@ -606,7 +668,7 @@ exports.adminStats = onCall(async (request) => {
 // Chemin Storage d'une URL de téléchargement Firebase (…/o/<chemin encodé>?alt=media…)
 function storagePathFromUrl(url) {
   const match = /\/o\/([^?]+)/.exec(String(url || ""));
-  return match ? decodeURIComponent(match[1]) : null;
+  try { return match ? decodeURIComponent(match[1]) : null; } catch { return null; }
 }
 
 // Nettoyage des données de l'ancien format (identifiées par e-mail au lieu de l'uid), devenues
@@ -674,6 +736,8 @@ exports.adminCleanupLegacy = onCall({ timeoutSeconds: 540, memory: "512MiB" }, a
 // (Fonction appelable plutôt qu'un déclencheur de suppression de compte : ces déclencheurs
 // n'existent qu'en 1re génération, qui ne prend pas en charge Node 24.)
 async function cleanupUserData(uid) {
+  // Le badge part avec l'adresse vérifiée (sinon la même adresse vérifiait un compte après l'autre)
+  await db.doc(`users/${uid}`).update({ verified_domain: FieldValue.delete(), verified_at: FieldValue.delete() }).catch(() => {});
   await db.recursiveDelete(db.collection(`users/${uid}/private`));
   for (const d of (await db.collection("verified_emails").where("uid", "==", uid).get()).docs) await d.ref.delete();
   // Fichiers envoyés (pièces jointes, pages de PDF importées dans un tableau blanc, photos de profil)
@@ -717,7 +781,8 @@ async function deleteAccountData(uid) {
   const writer = db.bulkWriter();
   for (const d of (await db.collection("messages").where("senderUid", "==", uid).get()).docs) {
     const path = storagePathFromUrl(d.get("fileUrl"));
-    if (path) await bucket.file(path).delete({ ignoreNotFound: true }).catch(() => {});
+    // Seulement ses propres fichiers : le lien d'un message pouvait désigner celui d'un autre
+    if (path?.startsWith(`chat_files/${uid}/`)) await bucket.file(path).delete({ ignoreNotFound: true }).catch(() => {});
     writer.delete(d.ref);
   }
   for (const d of (await db.collection("requests").where("participants", "array-contains", uid).get()).docs) writer.delete(d.ref);
@@ -768,6 +833,24 @@ async function purgeAbandonedVerifications(now) {
   return snap.size;
 }
 
+// Compteurs anti-abus sans activité depuis 2 jours
+async function purgeLimits(now) {
+  const snap = await db.collection("limits").where("updatedAt", "<", now - 2 * DAY_MS).get();
+  const writer = db.bulkWriter();
+  snap.docs.forEach((d) => writer.delete(d.ref));
+  await writer.close();
+  return snap.size;
+}
+
+// Ancien champ full_name : nom complet du compte Google, lisible par tous les inscrits
+async function removeFullNames() {
+  const snap = await db.collection("users").where("full_name", ">=", "").select().get();
+  const writer = db.bulkWriter();
+  snap.docs.forEach((d) => writer.update(d.ref, { full_name: FieldValue.delete() }));
+  await writer.close();
+  return snap.size;
+}
+
 async function runPurge(now = Date.now()) {
   return {
     mail: await purgeOlderThan("mail", now - 30 * DAY_MS),
@@ -775,6 +858,8 @@ async function runPurge(now = Date.now()) {
     reports: await purgeOlderThan("reports", now - 365 * DAY_MS, (d) => d.get("status") === "pending"),
     inactiveAccounts: await purgeInactiveAccounts(now - 3 * 365 * DAY_MS),
     abandonedVerifications: await purgeAbandonedVerifications(now),
+    limits: await purgeLimits(now),
+    fullNames: await removeFullNames(),
   };
 }
 
@@ -808,21 +893,24 @@ async function runWeeklyDigest(now = Date.now()) {
 
   const newProfiles = (await db.getAll(...newUids.map((uid) => db.doc(`users/${uid}`))))
     .filter((d) => d.exists && d.get("profile_complete") === true && d.get("profile_visible") !== false && !d.get("banned"))
-    .map((d) => ({ uid: d.id, ...d.data() }));
+    // Nom repéré par le filtre de mots (lien, insulte…) : pas recopié dans des e-mails
+    .filter((d) => !scanText(d.get("display_name")).length)
+    .map((d) => ({ ...d.data(), uid: d.id }));
   if (!newProfiles.length) return { sent: 0 };
 
   let sent = 0;
-  for (const userDoc of (await db.collection("users").where("profile_complete", "==", true).get()).docs) {
-    const me = { uid: userDoc.id, ...userDoc.data() };
-    if (me.banned) continue;
+  // Un profil qui pose problème ne prive pas les autres étudiants de leur résumé
+  const digestFor = async (userDoc) => {
+    const me = { ...userDoc.data(), uid: userDoc.id };
+    if (me.banned) return;
     let candidates = newProfiles
       .filter((p) => p.uid !== me.uid)
       .map((p) => ({ p, m: computeMatch(me, p) }))
       .filter(({ m }) => m.sharedSubjects.length > 0 || m.sameSchool);
-    if (!candidates.length) continue;
+    if (!candidates.length) return;
 
     const settings = await db.doc(`users/${me.uid}/private/settings`).get();
-    if (settings.exists && settings.get("weekly_digest") === false) continue;
+    if (settings.exists && settings.get("weekly_digest") === false) return;
 
     // Déjà en relation (demande ou binôme) ou bloqué dans un sens ou dans l'autre : exclu
     const related = new Set((await db.collection("requests").where("participants", "array-contains", me.uid).get())
@@ -830,10 +918,10 @@ async function runWeeklyDigest(now = Date.now()) {
     const blockRefs = candidates.flatMap(({ p }) => [db.doc(`blocks/${me.uid}_${p.uid}`), db.doc(`blocks/${p.uid}_${me.uid}`)]);
     const blocked = new Set((await db.getAll(...blockRefs)).filter((d) => d.exists).flatMap((d) => d.id.split("_")));
     candidates = candidates.filter(({ p }) => !related.has(p.uid) && !blocked.has(p.uid)).sort((a, b) => b.m.score - a.m.score);
-    if (!candidates.length) continue;
+    if (!candidates.length) return;
 
     const to = await recipientEmail(me.uid);
-    if (!to) continue;
+    if (!to) return;
     const n = candidates.length;
     const lines = [
       n === 1 ? "Un nouvel étudiant compatible avec toi s'est inscrit cette semaine :" : `${n} nouveaux étudiants compatibles avec toi se sont inscrits cette semaine :`,
@@ -845,6 +933,13 @@ async function runWeeklyDigest(now = Date.now()) {
     await sendMail(to, n === 1 ? "1 nouvel étudiant compatible cette semaine" : `${n} nouveaux étudiants compatibles cette semaine`,
       renderEmail({ title: "Les nouveaux de la semaine 👋", lines, ctaLabel: "Voir les profils", ctaPath: "/Search" }));
     sent++;
+  };
+  for (const userDoc of (await db.collection("users").where("profile_complete", "==", true).get()).docs) {
+    try {
+      await digestFor(userDoc);
+    } catch (error) {
+      logger.error("Résumé hebdomadaire non envoyé", { uid: userDoc.id, error: error.message });
+    }
   }
   return { sent };
 }
@@ -865,34 +960,51 @@ const FREE_MAIL_DOMAINS = new Set([
   "orange.fr", "wanadoo.fr", "free.fr", "sfr.fr", "neuf.fr", "laposte.net", "bbox.fr", "numericable.fr",
   "gmx.fr", "gmx.com", "gmx.de", "proton.me", "protonmail.com", "pm.me", "tutanota.com", "yandex.com",
   "yandex.ru", "mail.ru", "mail.com", "zoho.com", "hey.com", "fastmail.com", "qq.com", "163.com",
+  "gmx.net", "web.de", "libero.it", "yahoo.co.uk", "yahoo.es", "yahoo.de", "yahoo.it", "rocketmail.com", "live.be",
+  "outlook.be", "hotmail.be", "hotmail.co.uk", "sfr.net", "club-internet.fr", "cegetel.net", "noos.fr", "duck.com",
+  // Adresses jetables
+  "yopmail.com", "yopmail.fr", "mailinator.com", "guerrillamail.com", "temp-mail.org", "10minutemail.com", "tempmail.com",
+  "trashmail.com", "sharklasers.com", "maildrop.cc", "getnada.com", "jetable.org",
 ]);
 const CODE_TTL_MS = 30 * 60 * 1000;
 const MAX_CODES_PER_DAY = 5;
 const MAX_ATTEMPTS = 5;
+// « prenom+1@ecole.fr » et « prenom@ecole.fr » arrivent dans la même boîte : une seule vérification
+const verifiedKey = (email) => sha256(email.replace(/\+[^@]*@/, "@"));
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
 
 exports.requestStudentVerification = onCall(async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Connexion requise.");
   const email = String(request.data?.email || "").trim().toLowerCase();
-  const match = /^[^\s@]+@([a-z0-9.-]+\.[a-z]{2,})$/.exec(email);
+  // Une seule adresse, sans virgule ni chevron : « a@x.fr,b@y.fr » envoyait le code à plusieurs personnes
+  const match = email.length <= 200 ? /^[a-z0-9._%+'-]{1,64}@((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})$/.exec(email) : null;
   if (!match) throw new HttpsError("invalid-argument", "invalid-email");
   const domain = match[1];
   if (FREE_MAIL_DOMAINS.has(domain)) throw new HttpsError("invalid-argument", "personal-email");
-  const owner = await db.doc(`verified_emails/${sha256(email)}`).get();
-  if (owner.exists && owner.get("uid") !== uid) throw new HttpsError("already-exists", "email-used");
+  const emailKey = verifiedKey(email);
+  const owner = await db.doc(`verified_emails/${emailKey}`).get();
+  const used = owner.exists && owner.get("uid") !== uid;
+  // Par compte, et par adresse (plusieurs comptes pouvaient inonder la même boîte)
+  if (!(await withinQuota(uid, "codes", MAX_CODES_PER_DAY)) || !(await withinQuota(`mail-${emailKey}`, "codes", MAX_CODES_PER_DAY))) {
+    throw new HttpsError("resource-exhausted", "too-many-codes");
+  }
 
   const ref = db.doc(`users/${uid}/private/verification`);
   const now = Date.now();
   const code = String(crypto.randomInt(100000, 1000000));
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const sends = (snap.exists ? snap.get("sends") || [] : []).filter((ms) => ms > now - DAY_MS);
-    if (sends.length >= MAX_CODES_PER_DAY) throw new HttpsError("resource-exhausted", "too-many-codes");
-    tx.set(ref, {
-      email, domain, codeHash: sha256(`${uid}:${code}`), expiresAt: now + CODE_TTL_MS, attempts: 0, sends: [...sends, now],
-    });
-  });
+  await ref.set({ email, domain, codeHash: sha256(`${uid}:${code}`), expiresAt: now + CODE_TTL_MS, attempts: 0 });
+  // Adresse déjà utilisée par un autre compte : même réponse (on ne révèle pas qu'elle est inscrite),
+  // et c'est son propriétaire qui est prévenu, par e-mail, sans code
+  if (used) {
+    await sendMail(email, "Adresse déjà utilisée sur BuddyEtude", renderEmail({
+      title: "Vérifie ton statut d'étudiant",
+      lines: ["Cette adresse a déjà servi à vérifier un autre compte BuddyEtude. Retire d'abord la vérification sur ce compte.", "Si tu n'as rien demandé, ignore cet e-mail."],
+      ctaLabel: "Revenir sur BuddyEtude",
+      ctaPath: "/Settings",
+    }));
+    return { domain };
+  }
   await sendMail(email, `Ton code BuddyEtude : ${code}`, renderEmail({
     title: "Vérifie ton statut d'étudiant",
     lines: [`Ton code de vérification : ${code}`, "Il est valable 30 minutes. Si tu n'as rien demandé, ignore cet e-mail."],
@@ -920,7 +1032,7 @@ exports.confirmStudentVerification = onCall(async (request) => {
       return null;
     }
     const { email, domain: verified } = snap.data();
-    const emailRef = db.doc(`verified_emails/${sha256(email)}`);
+    const emailRef = db.doc(`verified_emails/${verifiedKey(email)}`);
     const owner = await tx.get(emailRef);
     if (owner.exists && owner.get("uid") !== uid) throw new HttpsError("already-exists", "email-used");
     tx.set(emailRef, { uid, verifiedAt: FieldValue.serverTimestamp() });

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { readProfile } from "@/lib/readDoc";
 import { arrayUnion, collection, doc, getDocs, limit, query, updateDoc, writeBatch } from "firebase/firestore";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -34,7 +35,7 @@ export default function ProfileModeration({ focusUid }) {
       getDocs(collection(db, "moderation")),
       getDocs(collection(db, "screening")).catch(() => ({ docs: [] })),
     ]);
-    setProfiles(u.docs.map((d) => ({ id: d.id, ...d.data() })));
+    setProfiles(u.docs.map(readProfile));
     setMods(Object.fromEntries(m.docs.map((d) => [d.id, d.data()])));
     setScreening(Object.fromEntries(s.docs.map((d) => [d.id, d.data()])));
   };
@@ -47,7 +48,7 @@ export default function ProfileModeration({ focusUid }) {
     const flagged = (p) => Boolean(screening[p.id] && !screening[p.id].reviewed);
     const priority = (p) => (flagged(p) ? 2 : 0) + (schoolUnverified(p) ? 1 : 0);
     const list = q
-      ? profiles.filter((p) => p.id === search.trim() || [p.display_name, p.full_name, p.school, p.city].some((v) => String(v || "").toLowerCase().includes(q)))
+      ? profiles.filter((p) => p.id === search.trim() || [p.display_name, p.school, p.city].some((v) => String(v || "").toLowerCase().includes(q)))
       : profiles.filter((p) => p.profile_complete || flagged(p));
     // Profils repérés par le filtre de mots en premier, puis établissements à vérifier
     return [...list].sort((a, b) => priority(b) - priority(a)).slice(0, 30);
@@ -86,7 +87,7 @@ export default function ProfileModeration({ focusUid }) {
     let notice = { action, reason, at: Date.now() };
     switch (action) {
       case "photo": userPatch.photo_url = ""; modPatch.photo_locked = true; break;
-      case "bio": userPatch.bio = ""; modPatch.bio_locked = true; break;
+      case "bio": userPatch.bio = ""; userPatch.goals = []; modPatch.bio_locked = true; break;
       case "unlockPhoto": modPatch.photo_locked = false; notice = null; break;
       case "unlockBio": modPatch.bio_locked = false; notice = null; break;
       // Masqué jusqu'à « Rendre visible » : l'étudiant ne peut pas se réafficher lui-même
@@ -204,6 +205,12 @@ export default function ProfileModeration({ focusUid }) {
                     <p className="text-sm text-gray-700 dark:text-gray-300 mt-2 whitespace-pre-wrap break-words">
                       {p.bio || <span className="italic text-gray-400">{t("admin.profiles.noBio")}</span>}
                     </p>
+                    {/* Textes libres eux aussi : une présentation retirée pouvait y être recopiée */}
+                    {(p.goals?.length > 0 || p.subjects.length > 0) && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 break-words">
+                        {[...p.subjects.map((s) => (typeof s === "string" ? s : s.name)), ...(p.goals || [])].join(" · ")}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -252,7 +259,7 @@ export default function ProfileModeration({ focusUid }) {
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {m.photo_locked ? btn(p, "unlockPhoto", Unlock) : (p.photo_url ? btn(p, "photo", ImageOff) : null)}
-                  {m.bio_locked ? btn(p, "unlockBio", Unlock) : (p.bio ? btn(p, "bio", FileX) : null)}
+                  {m.bio_locked ? btn(p, "unlockBio", Unlock) : (p.bio || p.goals?.length ? btn(p, "bio", FileX) : null)}
                   {p.profile_visible === false ? (!m.restricted && !p.banned ? btn(p, "show", Eye) : null) : btn(p, "hide", EyeOff)}
                   {m.restricted ? btn(p, "unrestrict", RotateCcw) : btn(p, "restrict", Lock, "outline", "border-amber-300 text-amber-700 dark:text-amber-300")}
                   {p.banned ? btn(p, "unban", RotateCcw) : btn(p, "ban", Ban, "default", "bg-red-600 hover:bg-red-700 text-white")}

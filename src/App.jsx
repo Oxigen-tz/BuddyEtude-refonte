@@ -9,6 +9,7 @@ import Footer from '@/components/Footer';
 import PublicHeader from '@/components/PublicHeader';
 import LoginRequired from '@/components/LoginRequired';
 import ConnectionProblem from '@/components/ConnectionProblem';
+import ErrorBoundary from '@/components/ErrorBoundary';
 import { initTheme } from '@/lib/theme';
 import SeoManager from '@/components/SeoManager';
 const Reviser = lazy(() => import('./pages/Reviser'));
@@ -86,7 +87,7 @@ const AppRoutes = () => {
       {/* Page d'accueil */}
       <Route path="/" element={
         <LayoutWrapper currentPageName={mainPageKey}>
-          <MainPage />
+          <ErrorBoundary><MainPage /></ErrorBoundary>
         </LayoutWrapper>
       } />
 
@@ -97,9 +98,11 @@ const AppRoutes = () => {
           path={`/${path}`}
           element={
             <LayoutWrapper currentPageName={path}>
-              <Suspense fallback={<PageSpinner />}>
-                <Page />
-              </Suspense>
+              <ErrorBoundary>
+                <Suspense fallback={<PageSpinner />}>
+                  <Page />
+                </Suspense>
+              </ErrorBoundary>
             </LayoutWrapper>
           }
         />
@@ -109,7 +112,7 @@ const AppRoutes = () => {
       {["/reviser", "/reviser/:slug"].map((path) => (
         <Route key={path} path={path} element={
           <LayoutWrapper currentPageName="Reviser">
-            <Suspense fallback={<PageSpinner />}><Reviser /></Suspense>
+            <ErrorBoundary><Suspense fallback={<PageSpinner />}><Reviser /></Suspense></ErrorBoundary>
           </LayoutWrapper>
         } />
       ))}
@@ -129,7 +132,8 @@ function App() {
         {/* Active dès maintenant les comportements de React Router v7 (et supprime les avertissements console) */}
         <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <SeoManager />
-          <AppRoutes />
+          {/* Dernier filet : erreur dans le menu ou l'en-tête, hors d'une page */}
+          <ErrorBoundary><AppRoutes /></ErrorBoundary>
         </Router>
         {/* Un seul système de toasts (sonner). Le Toaster shadcn, inutilisé, posait sur mobile une
             zone invisible en haut de l'écran qui bloquait les boutons de l'en-tête (cloche, menu). */}

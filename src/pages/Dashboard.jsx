@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { readSession } from "@/lib/readDoc";
 import InviteCard from "@/components/InviteCard";
 import { useAuth } from "@/lib/AuthContext";
 import { useNavigate } from "react-router-dom";
@@ -81,7 +82,7 @@ export default function Dashboard() {
           setHasBuddy(true);
         }
 
-        const allSessions = sessionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const allSessions = sessionsSnap.docs.map(readSession);
         // Étape 3 du tutoriel validée dès qu'une session existe (pas seulement après un clic)
         if (allSessions.length > 0) {
           localStorage.setItem("tuto_step3", "true");

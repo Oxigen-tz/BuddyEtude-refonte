@@ -19,6 +19,11 @@ export function initMonitoring() {
   return sentry;
 }
 
+// Erreur d'affichage interceptée par ErrorBoundary (elle n'atteint donc plus Sentry toute seule)
+export function reportError(error) {
+  initMonitoring().then((Sentry) => Sentry?.captureException(error)).catch(() => {});
+}
+
 // Signale un incident (sans bloquer l'appli). extra : petites valeurs techniques seulement.
 export function reportIssue(message, extra = {}, level = 'warning') {
   initMonitoring().then((Sentry) => {

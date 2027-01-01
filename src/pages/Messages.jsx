@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { readMessage } from "@/lib/readDoc";
 import { isSafeFileUrl } from "@/lib/sessions";
 import { db, storage } from "../firebase/config";
 import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, getDoc, updateDoc, deleteDoc, arrayRemove, orderBy, limit } from "firebase/firestore";
@@ -22,7 +23,8 @@ import { useTranslation, Trans } from "react-i18next";
 // ⚠️ Même liste et même limite que storage.rules : les règles refusent aussi ces fichiers,
 // la vérification ici sert à afficher un message clair avant l'envoi.
 const BANNED_EXTENSIONS = [
-  ".exe", ".msi", ".bat", ".cmd", ".sh", ".vbs", ".js", ".com", ".scr", ".dll", ".sys"
+  ".exe", ".msi", ".bat", ".cmd", ".sh", ".vbs", ".js", ".com", ".scr", ".dll", ".sys",
+  ".html", ".htm", ".xhtml", ".svg", ".hta", ".ps1", ".jar", ".lnk", ".wsf"
 ];
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 Mo
 const MAX_TEXT_LENGTH = 4000; // même limite que firestore.rules
@@ -191,7 +193,7 @@ export default function Messages() {
     const unsub = onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
       // serverTimestamps "estimate" : un message qui vient d'être envoyé a un createdAt null
       // tant que le serveur n'a pas répondu, ce qui le faisait apparaître tout en haut du fil
-      const rawMessages = snapshot.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }), _pending: d.metadata.hasPendingWrites }));
+      const rawMessages = snapshot.docs.map(d => ({ ...readMessage(d), _pending: d.metadata.hasPendingWrites }));
       setMessages(rawMessages.reverse());
       setHasOlder(snapshot.size >= pageSize);
 
@@ -448,7 +450,10 @@ export default function Messages() {
                   <p className="text-gray-500 dark:text-gray-400 mb-4">
                     <Trans
                       i18nKey={activeChat.kind === "help" ? "messages.pendingRequest.helpDesc" : "messages.pendingRequest.desc"}
+                      // Nom et matière saisis par un autre étudiant : échappés, sinon <Trans> interprète leurs balises (XSS)
                       values={{ name: activeChat.name, subject: activeChat.subject }}
+                      tOptions={{ interpolation: { escapeValue: true } }}
+                      shouldUnescape
                       components={{ bold: <strong className="text-gray-900 dark:text-gray-100" /> }}
                     />
                   </p>

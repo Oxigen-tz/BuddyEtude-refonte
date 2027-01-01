@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { readProfile } from "@/lib/readDoc";
 import Reveal from "@/components/ui/reveal";
 import { db } from "../firebase/config";
 import { collection, query, where, onSnapshot, setDoc, doc, getDoc, limit, serverTimestamp } from "firebase/firestore";
@@ -92,7 +93,7 @@ export default function Search() {
     getDoc(doc(db, "users", contactParam))
       .then((snap) => {
         if (!snap.exists()) return;
-        const target = { id: snap.id, ...snap.data() };
+        const target = readProfile(snap);
         if (!hasUsableProfile(target)) return;
         setRequestDialog({ profile: target, kind: "buddy", helpSubjects: [] });
         setRequestSubject("");
@@ -106,7 +107,7 @@ export default function Search() {
   const [myProfile, setMyProfile] = useState(null);
   useEffect(() => {
     if (!user?.uid) return;
-    getDoc(doc(db, "users", user.uid)).then((snap) => setMyProfile(snap.exists() ? snap.data() : null)).catch(() => {});
+    getDoc(doc(db, "users", user.uid)).then((snap) => setMyProfile(snap.exists() ? readProfile(snap) : null)).catch(() => {});
   }, [user?.uid]);
 
   useEffect(() => {
@@ -123,7 +124,7 @@ export default function Search() {
       qProfiles,
       (snapshot) => {
         const pList = snapshot.docs
-          .map(d => ({ id: d.id, ...d.data() }))
+          .map(readProfile)
           .filter(p => p.id !== user.uid)
           // On masque les profils vides ou inexploitables
           .filter(hasUsableProfile);
@@ -219,7 +220,7 @@ export default function Search() {
         from_uid: user.uid,
         from_name: myName,
         to_uid: target.id,
-        to_name: String(target.display_name || target.full_name || "").slice(0, 60),
+        to_name: String(target.display_name || "").slice(0, 60),
         participants: [user.uid, target.id].sort(),
         message: requestMessage,
         status: "pending",
@@ -254,7 +255,7 @@ export default function Search() {
     }
     if (search) {
       const q = search.toLowerCase();
-      const matchName = (p.display_name || p.full_name || "").toLowerCase().includes(q);
+      const matchName = (p.display_name || "").toLowerCase().includes(q);
       const matchSchool = (p.school || "").toLowerCase().includes(q);
       return matchName || matchSchool;
     }
@@ -459,7 +460,10 @@ export default function Search() {
           <DialogDescription className="text-sm text-gray-500 dark:text-gray-400 mt-2">
             <Trans
               i18nKey={requestDialog?.kind === "help" ? "search.helpDialog.desc" : "search.requestDialog.desc"}
-              values={{ name: requestDialog?.profile.display_name || requestDialog?.profile.full_name }}
+              // Nom saisi par un autre étudiant : échappé, sinon <Trans> interprète ses balises (XSS)
+              values={{ name: requestDialog?.profile.display_name || t('buddyCard.defaultStudent') }}
+              tOptions={{ interpolation: { escapeValue: true } }}
+              shouldUnescape
               components={{ bold: <strong className="text-indigo-600 dark:text-indigo-400 font-semibold" /> }}
             />
           </DialogDescription>

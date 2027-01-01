@@ -103,7 +103,7 @@ export default function Profile() {
       const docRef = doc(db, "users", user.uid);
       // Champs qui ne vont PAS dans le profil public : l'âge (document privé), l'email (n'est plus
       // stocké, voir firestore.rules) et le bannissement (réservé à la modération)
-      const { age_bracket, parental_consent, email: _email, banned: _banned, verified_domain: _vd, verified_at: _va, ...publicData } = formData;
+      const { age_bracket, parental_consent, email: _email, full_name: _fullName, banned: _banned, verified_domain: _vd, verified_at: _va, ...publicData } = formData;
       await setDoc(privateSettingsRef(user.uid), {
         age_bracket,
         parental_consent: age_bracket === "under15" ? parental_consent === true : false,
@@ -114,7 +114,7 @@ export default function Profile() {
         photo_url: formData.photo_url || profile?.photo_url || user.photoURL || "",
         // Mesures de modération (moderation/<uid>) : les règles refusent sinon l'enregistrement
         ...(moderation?.photo_locked ? { photo_url: "" } : {}),
-        ...(moderation?.bio_locked ? { bio: "" } : {}),
+        ...(moderation?.bio_locked ? { bio: "", goals: profile?.goals || [] } : {}),
         ...(moderation?.restricted || moderation?.hidden ? { profile_visible: false } : {}),
         profile_complete: true,
         // Toujours présent : la recherche (et les règles Firestore) filtrent sur ce champ

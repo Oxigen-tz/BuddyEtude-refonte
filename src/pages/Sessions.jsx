@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { readSession } from "@/lib/readDoc";
 import Reveal from "@/components/ui/reveal";
 import { db } from "../firebase/config";
 import { collection, query, where, onSnapshot, addDoc, updateDoc, doc, setDoc, serverTimestamp, Timestamp } from "firebase/firestore";
@@ -60,7 +61,7 @@ export default function Sessions() {
     if (!user?.uid) { setLoading(false); return; }
     const q = query(collection(db, "sessions"), where("participants", "array-contains", user.uid));
     const unsub = onSnapshot(q, (snapshot) => {
-      setSessions(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+      setSessions(snapshot.docs.map(readSession));
       setLoading(false);
     }, (error) => {
       console.error("Erreur de chargement des sessions:", error);
@@ -96,7 +97,7 @@ export default function Sessions() {
         location: form.mode === "presentiel" ? form.location.trim() : "",
         meeting_url: form.mode === "en_ligne" ? form.meeting_url.trim() : "",
         organizer_uid: user.uid,
-        organizer_name: user.displayName || user.full_name || t('settings.account.defaultStudent'),
+        organizer_name: (user.displayName || t('settings.account.defaultStudent')).slice(0, 60),
         buddy_uid: form.buddy_uid,
         buddy_name: buddy?.name || "",
         participants: [user.uid, form.buddy_uid],

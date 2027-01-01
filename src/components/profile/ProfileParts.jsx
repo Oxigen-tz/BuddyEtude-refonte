@@ -1,4 +1,5 @@
 import React from "react";
+import { validSubjects } from "@/lib/readDoc";
 import { useTranslation } from "react-i18next";
 import { Monitor, Users, Clock, Lightbulb, Target, Flag, Sunrise, Sun, Moon, CalendarHeart, BookOpen, Sparkles } from "lucide-react";
 import { IconTile } from "@/components/settings/SettingsUI";
@@ -16,7 +17,7 @@ export const LEVELS = {
 export const SLOTS = [["Matin", Sunrise], ["Après-midi", Sun], ["Soir", Moon], ["Week-end", CalendarHeart]];
 
 export const normalizeSubjects = (subjects) =>
-  (subjects || []).map((s) => (typeof s === "string" ? { name: s, level: "intermediaire" } : s));
+  validSubjects(subjects).map((s) => (typeof s === "string" ? { name: s, level: "intermediaire" } : s));
 
 // Bannière dégradée animée (en-tête de profil)
 export function ProfileBanner({ children }) {

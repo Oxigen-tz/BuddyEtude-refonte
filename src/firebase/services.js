@@ -13,7 +13,6 @@ export const syncUserProfile = async (user) => {
     await setDoc(userRef, {
       uid: user.uid,
       // Pas de nom par défaut : le nouvel inscrit choisit le sien en créant son profil
-      full_name: user.displayName || "",
       display_name: user.displayName || "",
       photo_url: user.photoURL || "",
       createdAt: new Date().toISOString(),
@@ -26,7 +25,7 @@ export const syncUserProfile = async (user) => {
 // Appelé à chaque ouverture de session :
 //  - crée le profil s'il n'existe pas (connexion par e-mail ou Microsoft, session restaurée) ;
 //  - ajoute profile_visible aux anciens profils (la recherche filtre sur ce champ) ;
-//  - retire l'email des anciens profils (il était visible par tous les inscrits).
+//  - retire l'email et le nom complet des anciens profils (ils étaient visibles par tous les inscrits).
 export const ensureProfileDefaults = async (user) => {
   if (!user?.uid) return;
   try {
@@ -40,6 +39,8 @@ export const ensureProfileDefaults = async (user) => {
     const patch = {};
     if (typeof data.profile_visible !== "boolean") patch.profile_visible = true;
     if ("email" in data) patch.email = deleteField();
+    // Nom complet du compte Google : lisible par tous les inscrits même après un changement de nom affiché
+    if ("full_name" in data) patch.full_name = deleteField();
     if (Object.keys(patch).length) await setDoc(userRef, patch, { merge: true });
   } catch (error) {
     console.warn("Profil : valeurs par défaut non appliquées :", error);

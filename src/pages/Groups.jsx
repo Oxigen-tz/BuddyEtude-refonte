@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { readGroup, readGroupMessage } from "@/lib/readDoc";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import {
   addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, limit, onSnapshot,
@@ -42,7 +43,7 @@ export default function Groups() {
     return onSnapshot(
       query(collection(db, "groups"), where("members", "array-contains", user.uid)),
       (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const list = snap.docs.map(readGroup);
         list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
         setGroups(list);
         setLoading(false);
@@ -65,7 +66,7 @@ export default function Groups() {
         subject: form.subject.trim().slice(0, 60),
         owner_uid: user.uid,
         members: [user.uid],
-        member_names: { [user.uid]: user.full_name || user.displayName || "Moi" },
+        member_names: { [user.uid]: (user.displayName || "Moi").slice(0, 60) },
         createdAt: serverTimestamp(),
       });
       setCreateOpen(false);
@@ -183,7 +184,7 @@ function GroupView({ group, user, onBack, t, lang }) {
 
   useEffect(() => onSnapshot(
     query(collection(db, "groups", group.id, "messages"), orderBy("createdAt", "desc"), limit(MESSAGES_SHOWN)),
-    (snap) => setMessages(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })).reverse()),
+    (snap) => setMessages(snap.docs.map(readGroupMessage).reverse()),
     (error) => console.error(error)
   ), [group.id]);
 
@@ -197,7 +198,7 @@ function GroupView({ group, user, onBack, t, lang }) {
     try {
       await addDoc(collection(db, "groups", group.id, "messages"), {
         senderUid: user.uid,
-        senderName: names[user.uid] || user.full_name || "",
+        senderName: (names[user.uid] || user.displayName || "").slice(0, 60),
         text: value.slice(0, 4000),
         createdAt: serverTimestamp(),
       });

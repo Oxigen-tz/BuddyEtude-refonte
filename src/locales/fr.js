@@ -2,6 +2,11 @@
 export default {
     translation: {
       common: { close: "Fermer" },
+      pageError: {
+        title: "Cette page a rencontré un problème",
+        desc: "Le reste du site fonctionne. Recharge la page ; si le problème revient, écris-nous.",
+        retry: "Recharger la page"
+      },
       notFound: {
         title: "Page introuvable",
         desc: "La page « {{page}} » n'existe pas.",
