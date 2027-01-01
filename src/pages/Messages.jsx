@@ -448,7 +448,10 @@ export default function Messages() {
                   <p className="text-gray-500 dark:text-gray-400 mb-4">
                     <Trans
                       i18nKey={activeChat.kind === "help" ? "messages.pendingRequest.helpDesc" : "messages.pendingRequest.desc"}
+                      // Nom et matière saisis par un autre étudiant : échappés, sinon <Trans> interprète leurs balises (XSS)
                       values={{ name: activeChat.name, subject: activeChat.subject }}
+                      tOptions={{ interpolation: { escapeValue: true } }}
+                      shouldUnescape
                       components={{ bold: <strong className="text-gray-900 dark:text-gray-100" /> }}
                     />
                   </p>

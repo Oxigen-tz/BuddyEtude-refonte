@@ -459,7 +459,10 @@ export default function Search() {
           <DialogDescription className="text-sm text-gray-500 dark:text-gray-400 mt-2">
             <Trans
               i18nKey={requestDialog?.kind === "help" ? "search.helpDialog.desc" : "search.requestDialog.desc"}
+              // Nom saisi par un autre étudiant : échappé, sinon <Trans> interprète ses balises (XSS)
               values={{ name: requestDialog?.profile.display_name || requestDialog?.profile.full_name }}
+              tOptions={{ interpolation: { escapeValue: true } }}
+              shouldUnescape
               components={{ bold: <strong className="text-indigo-600 dark:text-indigo-400 font-semibold" /> }}
             />
           </DialogDescription>
