@@ -17,7 +17,12 @@ service firebase.storage {
 
     // Même liste que BANNED_EXTENSIONS dans src/pages/Messages.jsx
     function isBannedName(name) {
-      return name.matches('(?i).*\\.(exe|msi|bat|cmd|sh|vbs|js|com|scr|dll|sys)$');
+      return name.matches('(?i).*\\.(exe|msi|bat|cmd|sh|vbs|js|com|scr|dll|sys|html?|xhtml|svg|hta|ps1|jar|lnk|wsf)$');
+    }
+
+    // Types que le navigateur exécute en ouvrant le lien (page web, SVG avec script…)
+    function isActiveContent(type) {
+      return type != null && type.matches('(?i)(text/(html|xml|javascript)|image/svg[+]xml|application/(xhtml[+]xml|xml|javascript|ecmascript|x-javascript)).*');
     }
 
     // ------------------------------------------------ Pièces jointes du chat
@@ -34,7 +39,8 @@ service firebase.storage {
         && resource == null
         && request.auth.uid == uid
         && request.resource.size <= 10 * 1024 * 1024
-        && !isBannedName(fileName);
+        && !isBannedName(fileName)
+        && !isActiveContent(request.resource.contentType);
 
       // Un fichier envoyé ne peut pas être remplacé ; seul son auteur peut le supprimer
       allow update: if false;
@@ -50,7 +56,8 @@ service firebase.storage {
     // ------------------------------------------------ Photos de profil
     // avatars/<uid>/<horodatage>.jpg : image recadrée et réduite (512 px) par le navigateur
     match /avatars/{uid}/{fileName} {
-      allow read: if signedIn();
+      // Les autres voient la photo par le lien à jeton du profil : pas de lecture ni de liste directes
+      allow read: if signedIn() && request.auth.uid == uid;
       allow create: if signedIn()
         && resource == null
         && request.auth.uid == uid

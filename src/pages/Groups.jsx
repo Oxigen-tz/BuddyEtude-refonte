@@ -66,7 +66,7 @@ export default function Groups() {
         subject: form.subject.trim().slice(0, 60),
         owner_uid: user.uid,
         members: [user.uid],
-        member_names: { [user.uid]: user.full_name || user.displayName || "Moi" },
+        member_names: { [user.uid]: (user.displayName || "Moi").slice(0, 60) },
         createdAt: serverTimestamp(),
       });
       setCreateOpen(false);
@@ -198,7 +198,7 @@ function GroupView({ group, user, onBack, t, lang }) {
     try {
       await addDoc(collection(db, "groups", group.id, "messages"), {
         senderUid: user.uid,
-        senderName: names[user.uid] || user.full_name || "",
+        senderName: (names[user.uid] || user.displayName || "").slice(0, 60),
         text: value.slice(0, 4000),
         createdAt: serverTimestamp(),
       });

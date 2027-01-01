@@ -21,6 +21,11 @@ export async function storageTests(env, t) {
   await t("fichier : plus de 10 Mo refusé", assertFails(uploadBytes(ref(a, "chat_files/uidA/3_gros.pdf"), big, meta)));
   await t("fichier : exécutable refusé", assertFails(uploadBytes(ref(a, "chat_files/uidA/4_virus.EXE"), small, meta)));
   await t("fichier : script .js refusé", assertFails(uploadBytes(ref(a, "chat_files/uidA/5_x.js"), small, meta)));
+  await t("fichier : page HTML refusée", assertFails(uploadBytes(ref(a, "chat_files/uidA/6_page.txt"), small, { contentType: "text/html" })));
+  await t("fichier : SVG refusé", assertFails(uploadBytes(ref(a, "chat_files/uidA/7_x.svg"), small, { contentType: "image/svg+xml" })));
+  await t("fichier : Word accepté", assertSucceeds(uploadBytes(ref(a, "chat_files/uidA/8_x.docx"), small, { contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })));
+  await t("photo : envoi et lien par son propriétaire", assertSucceeds(uploadBytes(ref(a, "avatars/uidA/1.jpg"), small, { contentType: "image/jpeg" }).then((r) => getDownloadURL(r.ref))));
+  await t("photo : lister celles d'un autre refusé", assertFails(listAll(ref(c, "avatars/uidA"))));
   await t("fichier : supprimer celui d'un autre refusé", assertFails(deleteObject(ref(c, "chat_files/uidA/1_cours.pdf"))));
   await t("fichier : supprimer le sien", assertSucceeds(deleteObject(ref(a, "chat_files/uidA/1_cours.pdf"))));
   await t("fichier : autre dossier refusé", assertFails(uploadBytes(ref(a, "autre/x.pdf"), small, meta)));

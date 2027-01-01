@@ -220,7 +220,7 @@ export default function Search() {
         from_uid: user.uid,
         from_name: myName,
         to_uid: target.id,
-        to_name: String(target.display_name || target.full_name || "").slice(0, 60),
+        to_name: String(target.display_name || "").slice(0, 60),
         participants: [user.uid, target.id].sort(),
         message: requestMessage,
         status: "pending",
@@ -255,7 +255,7 @@ export default function Search() {
     }
     if (search) {
       const q = search.toLowerCase();
-      const matchName = (p.display_name || p.full_name || "").toLowerCase().includes(q);
+      const matchName = (p.display_name || "").toLowerCase().includes(q);
       const matchSchool = (p.school || "").toLowerCase().includes(q);
       return matchName || matchSchool;
     }
@@ -461,7 +461,7 @@ export default function Search() {
             <Trans
               i18nKey={requestDialog?.kind === "help" ? "search.helpDialog.desc" : "search.requestDialog.desc"}
               // Nom saisi par un autre étudiant : échappé, sinon <Trans> interprète ses balises (XSS)
-              values={{ name: requestDialog?.profile.display_name || requestDialog?.profile.full_name }}
+              values={{ name: requestDialog?.profile.display_name || t('buddyCard.defaultStudent') }}
               tOptions={{ interpolation: { escapeValue: true } }}
               shouldUnescape
               components={{ bold: <strong className="text-indigo-600 dark:text-indigo-400 font-semibold" /> }}

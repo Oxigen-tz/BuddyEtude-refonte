@@ -44,9 +44,11 @@ service cloud.firestore {
     }
     function isRestrictedUid(uid) { return modOf(uid).get('restricted', false) == true; }
     function mustFix(uid) { return modOf(uid).get('fix_required', []).size() > 0; }
-    function respectsModeration(uid, d) {
+    function respectsModeration(uid, d, old) {
       let m = modOf(uid);
-      return (m.get('bio_locked', false) != true || d.get('bio', '') == '')
+      // Présentation retirée : pas de texte libre ailleurs non plus (les objectifs restent tels quels ou vides)
+      return (m.get('bio_locked', false) != true
+          || (d.get('bio', '') == '' && (d.get('goals', []) == old.get('goals', []) || d.get('goals', []).size() == 0)))
         && (m.get('photo_locked', false) != true || d.get('photo_url', '') == '')
         && ((m.get('restricted', false) != true && m.get('hidden', false) != true) || d.get('profile_visible', false) != true);
     }
@@ -60,7 +62,8 @@ service cloud.firestore {
     // Empêche les liens « javascript: » (exécution de code au clic) ou vers des sites tiers.
     function isStorageUrl(url) {
       return url is string && url.size() <= 2000
-        && (url.matches('https://firebasestorage[.]googleapis[.]com/.*')
+        // Seulement le stockage du projet : chacun peut créer le sien sur le même domaine
+        && (url.matches('https://firebasestorage[.]googleapis[.]com(:443)?/v0/b/buddyetude[.](firebasestorage[.]app|appspot[.]com)/o/.*')
             || url.matches('http://127[.]0[.]0[.]1:9199/.*'));
     }
 
@@ -72,23 +75,56 @@ service cloud.firestore {
     }
 
     // Noms réservés : pas de faux « BuddyEtude », « Modération », « Modérateur » ni « Administrateur »
+    // Comparaison sur les lettres seules : ni espaces, ni points, ni accents séparés (« e » + « ´ »)
     function isAllowedName(name) {
       return name is string && name.size() <= 60
-        && !name.lower().matches('.*(buddy ?[eé]tude|mod[eé]ration|mod[eé]rat(eur|rice)|administrat(eur|rice)).*');
+        && !name.lower().replace('[^a-zàâäéèêëîïôöùûüç]', '')
+             .matches('.*(budd?y[eéèêë]tude|mod[eéèêë]rat(ion|eur|rice)|administrat(ion|eur|rice)).*');
     }
 
-    // Profil : tailles maximales (un profil géant ralentissait la recherche de tout le monde)
-    function validProfile(d) {
-      return (!('display_name' in d) || isAllowedName(d.display_name))
-        && shortText(d, 'full_name', 60)
+    // Champ facultatif d'un type donné
+    function optBool(d, field) { return !(field in d) || d[field] == null || d[field] is bool; }
+    function optDate(d, field) {
+      return !(field in d) || d[field] == null || d[field] is timestamp || (d[field] is string && d[field].size() <= 40);
+    }
+    // Date de création : celle du serveur, jamais une valeur choisie par le client
+    function createdNow(d) { return !('createdAt' in d) || d.createdAt == request.time; }
+    function isUid(v) { return v is string && v.size() <= 128 && v.matches('[A-Za-z0-9]+'); }
+
+    // Liste de textes : join échoue (donc refuse) si un élément n'est pas un texte.
+    // Les matières ({ name, level }) ne peuvent pas être vérifiées ici : une par une, elles dépassent
+    // la limite de 1000 expressions par requête. La Cloud Function onProfileCleaned s'en charge, et
+    // le site ignore celles qui sont mal formées (src/lib/readDoc.js).
+    function textList(d, field, max, maxTotal) {
+      return !(field in d) || (d[field] is list && d[field].size() <= max && d[field].join('').size() <= maxTotal);
+    }
+
+    // Champs qu'un étudiant peut écrire dans son profil (email : seulement le retirer, voir plus bas)
+    function profileFields() {
+      return ['uid', 'display_name', 'full_name', 'photo_url', 'bio', 'city', 'city_source', 'school', 'school_source',
+              'school_checked', 'level', 'study_style', 'subjects', 'goals', 'availability', 'is_online', 'is_in_person',
+              'mentor_available', 'profile_complete', 'profile_visible', 'read_receipts', 'createdAt', 'updatedAt'];
+    }
+
+    // Profil : types et tailles (un profil géant ralentissait la recherche de tout le monde).
+    // changed = champs modifiés : un ancien profil hors limites reste modifiable sur le reste.
+    function validProfile(d, changed) {
+      return (!changed.hasAny(['display_name']) || !('display_name' in d) || isAllowedName(d.display_name))
+        && (!changed.hasAny(['full_name']) || d.get('full_name', null) == null || isAllowedName(d.full_name))
         && shortText(d, 'bio', 1000)
         && shortText(d, 'city', 80)
         && shortText(d, 'school', 120)
         && shortText(d, 'level', 40)
         && shortText(d, 'study_style', 40)
-        && (!('subjects' in d) || (d.subjects is list && d.subjects.size() <= 30))
-        && (!('availability' in d) || (d.availability is list && d.availability.size() <= 20))
-        && (!('goals' in d) || (d.goals is list && d.goals.size() <= 20));
+        && (!changed.hasAny(['uid']) || d.get('uid', me()) == me())
+        && (!changed.hasAny(['city_source', 'school_source']) || (shortText(d, 'city_source', 20) && shortText(d, 'school_source', 20)))
+        && (!changed.hasAny(['createdAt', 'updatedAt']) || (optDate(d, 'createdAt') && optDate(d, 'updatedAt')))
+        && (!changed.hasAny(['is_online', 'is_in_person', 'mentor_available', 'profile_complete', 'profile_visible', 'read_receipts', 'school_checked'])
+            || (optBool(d, 'is_online') && optBool(d, 'is_in_person') && optBool(d, 'mentor_available') && optBool(d, 'profile_complete')
+                && optBool(d, 'profile_visible') && optBool(d, 'read_receipts') && optBool(d, 'school_checked')))
+        && (!changed.hasAny(['subjects']) || !('subjects' in d) || (d.subjects is list && d.subjects.size() <= 30))
+        && (!changed.hasAny(['availability']) || textList(d, 'availability', 10, 400))
+        && (!changed.hasAny(['goals']) || textList(d, 'goals', 20, 4000));
     }
 
     function canWrite() { return signedIn() && notBanned(); }
@@ -128,18 +164,18 @@ service cloud.firestore {
       // ne sont jamais écrits par l'utilisateur lui-même
       allow create: if signedIn() && me() == userId
         && !isBannedUid(me())
-        && !('email' in request.resource.data)
-        && !request.resource.data.keys().hasAny(['banned', 'verified_domain', 'verified_at'])
-        && validProfile(request.resource.data)
+        && request.resource.data.keys().hasOnly(profileFields())
+        && validProfile(request.resource.data, request.resource.data.keys().toSet())
         && isPhotoUrl(request.resource.data.get('photo_url', null))
-        && respectsModeration(me(), request.resource.data)
+        && respectsModeration(me(), request.resource.data, {})
         // « Établissement vérifié » : posé par la modération seulement
         && request.resource.data.get('school_checked', false) != true;
       allow update: if signedIn() && me() == userId
         && !('email' in request.resource.data)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['banned', 'verified_domain', 'verified_at'])
-        && validProfile(request.resource.data)
-        && respectsModeration(me(), request.resource.data)
+        // Champs modifiés seulement : d'anciens champs peuvent rester dans le document
+        && onlyChanges(profileFields().concat(['email']))
+        && validProfile(request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
+        && respectsModeration(me(), request.resource.data, resource.data)
         // school_checked : l'étudiant peut seulement le retirer, et il doit tomber s'il change d'établissement
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['school_checked'])
             || request.resource.data.get('school_checked', false) != true)
@@ -151,7 +187,7 @@ service cloud.firestore {
       allow delete: if signedIn() && me() == userId;
 
       // Modération : bannir, masquer, retirer la présentation ou la photo d'un profil
-      allow update: if isAdmin() && onlyChanges(['banned', 'profile_visible', 'bio', 'photo_url', 'school_checked']);
+      allow update: if isAdmin() && onlyChanges(['banned', 'profile_visible', 'bio', 'goals', 'photo_url', 'school_checked']);
 
       // Données privées (préférences de notification, âge…) : propriétaire seulement
       // (sauf les documents tenus par le serveur : quota de demandes, code de vérification
@@ -174,6 +210,9 @@ service cloud.firestore {
         && pairId == pairOf(me(), request.resource.data.to_uid)
         && isPairList(request.resource.data.participants, pairId)
         && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly(['from_uid', 'from_name', 'to_uid', 'to_name', 'participants', 'message', 'status', 'kind', 'subject', 'createdAt'])
+        && request.resource.data.get('kind', 'buddy') in ['buddy', 'help']
+        && createdNow(request.resource.data)
         && !blockedBy(request.resource.data.to_uid)
         // Compte restreint par la modération : plus de nouvelles demandes
         && !isRestrictedUid(me())
@@ -201,7 +240,11 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.blocker == me()
         && blockId == me() + '_' + request.resource.data.blocked
-        && request.resource.data.blocked != me();
+        && request.resource.data.blocked != me()
+        && isUid(request.resource.data.blocked)
+        && request.resource.data.keys().hasOnly(['blocker', 'blocked', 'blocked_name', 'createdAt'])
+        && shortText(request.resource.data, 'blocked_name', 200)
+        && createdNow(request.resource.data);
       allow delete: if signedIn() && resource.data.blocker == me();
     }
 
@@ -217,6 +260,10 @@ service cloud.firestore {
         && me() in request.resource.data.participants
         && isPairList(request.resource.data.participants, request.resource.data.chatId)
         && areBuddies(request.resource.data.chatId)
+        && request.resource.data.keys().hasOnly(['chatId', 'participants', 'senderUid', 'text', 'unreadBy', 'undeliveredBy', 'createdAt', 'fileUrl', 'fileType', 'fileName'])
+        && createdNow(request.resource.data)
+        && request.resource.data.get('unreadBy', []).size() <= 1
+        && request.resource.data.get('undeliveredBy', []).size() <= 1
         && request.resource.data.get('unreadBy', []).toSet()
              .difference(request.resource.data.participants.toSet().difference([me()].toSet()))
              .size() == 0
@@ -224,16 +271,24 @@ service cloud.firestore {
         && request.resource.data.get('undeliveredBy', []).toSet()
              .difference(request.resource.data.participants.toSet().difference([me()].toSet()))
              .size() == 0
+        && request.resource.data.get('text', '') is string
         && request.resource.data.get('text', '').size() <= 4000
-        // Pièce jointe : uniquement un fichier de notre stockage (pas de lien « javascript: »)
-        && (request.resource.data.get('fileUrl', null) == null || isStorageUrl(request.resource.data.fileUrl))
+        // Pièce jointe : uniquement un fichier de notre stockage (pas de lien « javascript: »),
+        // envoyé par l'expéditeur lui-même
+        && (request.resource.data.get('fileUrl', null) == null
+            || (isStorageUrl(request.resource.data.fileUrl)
+                && request.resource.data.fileUrl.matches('.*/o/chat_files%2F' + me() + '%2F.*')))
         && shortText(request.resource.data, 'fileName', 200)
         && shortText(request.resource.data, 'fileType', 100);
 
-      // L'auteur modifie son texte
-      allow update: if signedIn()
+      // L'auteur modifie son texte, tant qu'il pourrait encore écrire à ce binôme : sinon, un banni
+      // ou un ancien binôme envoyait de nouveaux contenus en réécrivant ses anciens messages
+      allow update: if canWrite()
         && resource.data.senderUid == me()
+        && areBuddies(resource.data.chatId)
         && onlyChanges(['text', 'isEdited'])
+        && request.resource.data.get('isEdited', true) is bool
+        && request.resource.data.text is string
         && request.resource.data.text.size() <= 4000;
 
       // Le destinataire marque comme distribué (undeliveredBy) ou lu (unreadBy) : il ne peut que
@@ -262,6 +317,14 @@ service cloud.firestore {
         && me() in request.resource.data.participants
         && areBuddies(pairOf(request.resource.data.participants[0], request.resource.data.participants[1]))
         && request.resource.data.status == 'planned'
+        && request.resource.data.keys().hasOnly(['title', 'notes', 'date', 'time', 'start_at', 'duration_minutes', 'mode', 'location', 'meeting_url',
+             'organizer_uid', 'organizer_name', 'buddy_uid', 'buddy_name', 'participants', 'status', 'createdAt'])
+        && createdNow(request.resource.data)
+        && (!('start_at' in request.resource.data) || request.resource.data.start_at is timestamp)
+        && request.resource.data.get('duration_minutes', 60) is number
+        && request.resource.data.get('duration_minutes', 60) >= 1 && request.resource.data.get('duration_minutes', 60) <= 1440
+        && request.resource.data.get('mode', 'en_ligne') in ['en_ligne', 'presentiel']
+        && request.resource.data.get('buddy_uid', me()) in request.resource.data.participants
         && shortText(request.resource.data, 'title', 120)
         && shortText(request.resource.data, 'notes', 2000)
         && shortText(request.resource.data, 'organizer_name', 60)
@@ -288,6 +351,11 @@ service cloud.firestore {
         && request.resource.data.from_uid == me()
         && feedbackId == request.resource.data.sessionId + '_' + me()
         && me() in get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.participants
+        // Avis sur l'autre participant de la session, et personne d'autre
+        && request.resource.data.about_uid != me()
+        && request.resource.data.about_uid in get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.participants
+        && request.resource.data.keys().hasOnly(['sessionId', 'from_uid', 'about_uid', 'rating', 'comment', 'createdAt'])
+        && createdNow(request.resource.data)
         && request.resource.data.rating is int
         && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
         && shortText(request.resource.data, 'comment', 2000);
@@ -313,7 +381,32 @@ service cloud.firestore {
       function boardActive() { return isGroupBoard() || areBuddies(boardId); }
       function validBoardData(d) {
         return d.get('pageCount', 1) is int && d.get('pageCount', 1) >= 1 && d.get('pageCount', 1) <= 200
-          && d.get('backgrounds', {}) is map;
+          && d.get('backgrounds', {}) is map && d.get('backgrounds', {}).size() <= 200
+          && d.get('pageRemoval', {}) is map && d.get('pageRemoval', {}).size() <= 3;
+      }
+      // Élément à sa création : mêmes bornes que pour une modification (plus bas). Un élément
+      // mal formé rendait le tableau inutilisable pour tous les membres.
+      function validStroke(d) {
+        let text = d.get('tool', '') == 'text';
+        return d.keys().hasOnly(['uid', 'tool', 'points', 'text', 'x', 'y', 'w', 'h', 'page', 'color', 'width', 'fontSize',
+              'fontFamily', 'bold', 'italic', 'underline', 'align', 'highlight', 'createdAt'])
+          && d.get('tool', '') in ['pen', 'eraser', 'text']
+          && (!('createdAt' in d) || d.createdAt is timestamp)
+          && shortText(d, 'color', 32)
+          && d.get('width', 6) is number && d.get('width', 6) >= 1 && d.get('width', 6) <= 100
+          && (text
+            ? (!('points' in d)
+              && d.text is string && d.text.size() >= 1 && d.text.size() <= 1000
+              && d.x is number && d.x >= 0 && d.x <= 1200 && d.y is number && d.y >= 0 && d.y <= 800
+              && d.get('fontSize', 24) is number && d.get('fontSize', 24) >= 8 && d.get('fontSize', 24) <= 200
+              && d.get('fontFamily', 'sans') in ['sans', 'serif', 'mono', 'hand']
+              && d.get('align', 'left') in ['left', 'center', 'right']
+              && optBool(d, 'bold') && optBool(d, 'italic') && optBool(d, 'underline')
+              && shortText(d, 'highlight', 32)
+              && (d.get('w', null) == null || (d.w is number && d.w >= 20 && d.w <= 1200))
+              && (d.get('h', null) == null || (d.h is number && d.h >= 10 && d.h <= 800)))
+            : (d.points is list && d.points.size() >= 2 && d.points.size() <= 6000
+              && !d.keys().hasAny(['text', 'x', 'y', 'w', 'h', 'fontSize', 'fontFamily', 'bold', 'italic', 'underline', 'align', 'highlight'])));
       }
 
       // resource == null : tableau pas encore créé (le premier onSnapshot doit pouvoir écouter)
@@ -321,10 +414,16 @@ service cloud.firestore {
 
       allow create: if isBoardMember() && notBanned() && boardActive()
         && validBoardData(request.resource.data)
-        && (isGroupBoard() || isPairList(request.resource.data.participants, boardId));
+        && request.resource.data.keys().hasOnly(['participants', 'group_id', 'pageCount', 'backgrounds', 'createdAt'])
+        && createdNow(request.resource.data)
+        && (isGroupBoard() ? request.resource.data.group_id == boardId.replace('^grp-', '')
+                           : isPairList(request.resource.data.participants, boardId));
       allow update: if isBoardMember() && notBanned()
         && validBoardData(request.resource.data)
-        && request.resource.data.get('participants', null) == resource.data.get('participants', null);
+        && onlyChanges(['pageCount', 'backgrounds', 'pageRemoval', 'image'])
+        // image : ancien format du tableau, on peut seulement l'effacer
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['image'])
+            || request.resource.data.get('image', null) == null);
       allow delete: if false;
 
       match /strokes/{strokeId} {
@@ -332,7 +431,7 @@ service cloud.firestore {
         allow create: if isBoardMember() && notBanned()
           && request.resource.data.uid == me()
           && boardActive()
-          && request.resource.data.get('points', []).size() <= 6000
+          && validStroke(request.resource.data)
           && request.resource.data.get('page', 0) is int
           && request.resource.data.get('page', 0) >= 0 && request.resource.data.get('page', 0) < 200;
         // Défaire (ses propres traits) et "Effacer la page" (tous les membres)
@@ -389,14 +488,20 @@ service cloud.firestore {
         return d.name is string && d.name.size() >= 1 && d.name.size() <= 60
           && d.get('subject', '') is string && d.get('subject', '').size() <= 60
           && d.members is list && d.members.size() <= 6
-          && d.get('member_names', {}) is map;
+          && d.get('member_names', {}) is map && d.get('member_names', {}).size() <= 6;
       }
+      // Membres dont le nom affiché a changé
+      function renamed() { return request.resource.data.get('member_names', {}).diff(resource.data.get('member_names', {})).affectedKeys(); }
 
       allow read: if signedIn() && me() in resource.data.members;
 
       allow create: if canWrite()
         && request.resource.data.owner_uid == me()
         && request.resource.data.members == [me()]
+        && request.resource.data.keys().hasOnly(['name', 'subject', 'owner_uid', 'members', 'member_names', 'createdAt'])
+        && createdNow(request.resource.data)
+        && request.resource.data.get('member_names', {}).keys().hasOnly([me()])
+        && isAllowedName(request.resource.data.get('member_names', {}).get(me(), ''))
         && validGroup(request.resource.data);
 
       // Créateur : un seul nouveau membre à la fois, qui doit être son binôme
@@ -406,8 +511,11 @@ service cloud.firestore {
         && me() in request.resource.data.members
         && validGroup(request.resource.data)
         && onlyChanges(['name', 'subject', 'members', 'member_names'])
+        // Noms : seulement celui du membre ajouté (pas de nom réservé) ou retiré
+        && renamed().hasOnly(addedMembers().concat(resource.data.members.removeAll(request.resource.data.members)))
         && (addedMembers().size() == 0
             || (addedMembers().size() == 1
+                && isAllowedName(request.resource.data.get('member_names', {}).get(addedMembers()[0], ''))
                 && areBuddies(pairOf(me(), addedMembers()[0]))
                 && !blockedBy(addedMembers()[0])));
 
@@ -416,7 +524,10 @@ service cloud.firestore {
         && me() in resource.data.members
         && resource.data.owner_uid != me()
         && request.resource.data.members == resource.data.members.removeAll([me()])
-        && onlyChanges(['members', 'member_names']);
+        && onlyChanges(['members', 'member_names'])
+        && request.resource.data.get('member_names', {}) is map
+        && renamed().hasOnly([me()])
+        && !(me() in request.resource.data.get('member_names', {}) && me() in renamed());
 
       allow delete: if signedIn() && resource.data.owner_uid == me();
 
@@ -428,6 +539,9 @@ service cloud.firestore {
         allow read: if isGroupMember();
         allow create: if canWrite() && isGroupMember()
           && request.resource.data.senderUid == me()
+          && request.resource.data.keys().hasOnly(['senderUid', 'senderName', 'text', 'createdAt'])
+          && isAllowedName(request.resource.data.get('senderName', ''))
+          && createdNow(request.resource.data)
           && request.resource.data.text is string
           && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 4000;
         allow delete: if signedIn() && resource.data.senderUid == me();
@@ -441,6 +555,10 @@ service cloud.firestore {
         && request.resource.data.reporter_uid == me()
         && request.resource.data.reported_uid != me()
         && request.resource.data.status == 'pending'
+        && isUid(request.resource.data.reported_uid)
+        && request.resource.data.keys().hasOnly(['reporter_uid', 'reported_uid', 'reported_user_name', 'reason', 'details', 'status', 'createdAt'])
+        && createdNow(request.resource.data)
+        && shortText(request.resource.data, 'reported_user_name', 200)
         && shortText(request.resource.data, 'reason', 200)
         && shortText(request.resource.data, 'details', 2000);
       // Modération
@@ -462,6 +580,14 @@ service cloud.firestore {
     match /moderation/{uid} {
       allow read: if signedIn() && (me() == uid || isAdmin());
       allow write: if isAdmin();
+    }
+
+    // ------------------------------------------------------------ Bannissements
+    // Tenus par le serveur (onBanChanged) à partir du profil ; la modération peut aussi en créer un
+    // directement, pour bannir quelqu'un qui vient de supprimer son profil.
+    match /bans/{uid} {
+      allow create, update: if isAdmin() && request.resource.data.keys().hasOnly(['since']) && request.resource.data.since == request.time;
+      allow read, delete: if false;
     }
 
     // ------------------------------------------------------------- Modération

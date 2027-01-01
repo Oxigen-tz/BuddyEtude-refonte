@@ -30,7 +30,7 @@ export default function BuddyCard({ profile, match, help = [], mode = "buddy", o
   const [isBlocking, setIsBlocking] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
 
-  const name = profile.display_name || profile.full_name || t('buddyCard.defaultStudent');
+  const name = profile.display_name || t('buddyCard.defaultStudent');
   const initials = name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
 
   const handleSendReport = async () => {
@@ -40,9 +40,9 @@ export default function BuddyCard({ profile, match, help = [], mode = "buddy", o
       await addDoc(collection(db, "reports"), {
         reporter_uid: user.uid,
         reported_uid: profile.id,
-        reported_user_name: name,
+        reported_user_name: name.slice(0, 60),
         reason: reportReason,
-        details: reportDetails,
+        details: reportDetails.slice(0, 2000),
         status: "pending",
         createdAt: serverTimestamp(),
       });

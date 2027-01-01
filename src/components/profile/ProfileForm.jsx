@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { X, Plus, Save, Loader2, MapPin, School, UserRound, BookOpen, Target, Clock, ShieldCheck, Sparkles, Monitor, Users, Sunrise, Sun, Moon, CalendarHeart } from "lucide-react";
 import { IconTile } from "@/components/settings/SettingsUI";
+import { normalizeSubjects } from "@/components/profile/ProfileParts";
 import Autocomplete from "@/components/ui/Autocomplete";
 import { LEVEL_VALUES, POPULAR_SUBJECTS, suggestSubjects, suggestCities, suggestSchools, isKnownCity, isKnownSchool } from "@/lib/catalog";
 import { toast } from "sonner";
@@ -19,6 +20,8 @@ const SUBJECT_LEVEL_VALUES = ["debutant", "intermediaire", "avance"];
 // ⚠️ Ces valeurs sont écrites telles quelles en base (form.availability).
 // On les garde en français pour ne pas casser les profils déjà enregistrés ;
 // seul l'affichage passe par profileForm.availabilityLabels.<valeur>.
+// Limites des règles Firestore (validProfile)
+const MAX_SUBJECTS = 30, MAX_SUBJECT_LENGTH = 80, MAX_GOALS = 20, MAX_GOAL_LENGTH = 200;
 const AVAILABILITIES = [["Matin", Sunrise], ["Après-midi", Sun], ["Soir", Moon], ["Week-end", CalendarHeart]];
 // Couleur du niveau sélectionné (1 = débutant, 2 = intermédiaire, 3 = avancé)
 const LEVEL_PILL = { debutant: "bg-amber-400 text-white", intermediaire: "bg-brand-500 text-white", avance: "bg-lime-400 text-gray-900" };
@@ -52,9 +55,8 @@ export default function ProfileForm({ profile, onSave, saving, bioLocked = false
 
   useEffect(() => {
     if (profile) {
-      const normalizedSubjects = Array.isArray(profile.subjects) 
-        ? profile.subjects.map(s => typeof s === "string" ? { name: s, level: "intermediaire" } : s)
-        : [];
+      const normalizedSubjects = normalizeSubjects(profile.subjects)
+        .map(({ name, level }) => ({ name, level: SUBJECT_LEVEL_VALUES.includes(level) ? level : "intermediaire" }));
 
       setForm({
         ...form, ...profile,
@@ -70,9 +72,10 @@ export default function ProfileForm({ profile, onSave, saving, bioLocked = false
   }, [profile]);
 
   const addSubject = (name, level) => {
-    if (!name.trim()) return;
+    name = name.trim().slice(0, MAX_SUBJECT_LENGTH).trim();
+    if (!name) return;
     const current = Array.isArray(form.subjects) ? form.subjects : [];
-    if (!current.some(s => s.name.toLowerCase() === name.trim().toLowerCase())) {
+    if (current.length < MAX_SUBJECTS && !current.some(s => s.name.toLowerCase() === name.trim().toLowerCase())) {
       setForm({ ...form, subjects: [...current, { name: name.trim(), level }] });
     }
     setNewSubjectName("");
@@ -87,8 +90,8 @@ export default function ProfileForm({ profile, onSave, saving, bioLocked = false
 
   const addGoal = () => {
     const goals = Array.isArray(form.goals) ? form.goals : [];
-    const goal = newGoal.trim(); // évite les objectifs vides ("   ") ou en double à un espace près
-    if (goal && !goals.includes(goal)) {
+    const goal = newGoal.trim().slice(0, MAX_GOAL_LENGTH); // évite les objectifs vides ("   ") ou en double à un espace près
+    if (goal && goals.length < MAX_GOALS && !goals.includes(goal)) {
       setForm({ ...form, goals: [...goals, goal] });
     }
     setNewGoal("");

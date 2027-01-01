@@ -23,7 +23,8 @@ import { useTranslation, Trans } from "react-i18next";
 // ⚠️ Même liste et même limite que storage.rules : les règles refusent aussi ces fichiers,
 // la vérification ici sert à afficher un message clair avant l'envoi.
 const BANNED_EXTENSIONS = [
-  ".exe", ".msi", ".bat", ".cmd", ".sh", ".vbs", ".js", ".com", ".scr", ".dll", ".sys"
+  ".exe", ".msi", ".bat", ".cmd", ".sh", ".vbs", ".js", ".com", ".scr", ".dll", ".sys",
+  ".html", ".htm", ".xhtml", ".svg", ".hta", ".ps1", ".jar", ".lnk", ".wsf"
 ];
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 Mo
 const MAX_TEXT_LENGTH = 4000; // même limite que firestore.rules

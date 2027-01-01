@@ -31,9 +31,10 @@ export const validSubjects = (subjects) => (Array.isArray(subjects) ? subjects :
 
 export const readProfile = (snap) => {
   const p = keepTyped(fields(snap), {
-    text: ["display_name", "full_name", "bio", "city", "school", "school_source", "level", "study_style", "photo_url", "verified_domain"],
+    text: ["display_name", "bio", "city", "school", "school_source", "level", "study_style", "photo_url", "verified_domain"],
     list: ["availability", "goals"],
   });
+  delete p.full_name; // ancien champ : nom complet du compte, jamais montré aux autres
   return { ...p, subjects: validSubjects(p.subjects), id: snap.id };
 };
 

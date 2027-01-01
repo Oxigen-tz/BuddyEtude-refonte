@@ -97,7 +97,7 @@ export default function Sessions() {
         location: form.mode === "presentiel" ? form.location.trim() : "",
         meeting_url: form.mode === "en_ligne" ? form.meeting_url.trim() : "",
         organizer_uid: user.uid,
-        organizer_name: user.displayName || user.full_name || t('settings.account.defaultStudent'),
+        organizer_name: (user.displayName || t('settings.account.defaultStudent')).slice(0, 60),
         buddy_uid: form.buddy_uid,
         buddy_name: buddy?.name || "",
         participants: [user.uid, form.buddy_uid],
