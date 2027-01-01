@@ -40,7 +40,7 @@ export default function Student() {
         if (cancelled) return;
         setMySubjects(normalizeSubjects(me.data()?.subjects).map((s) => s.name.toLowerCase()));
         if (!other.exists() || other.data().banned) setState({ status: "missing" });
-        else setState({ status: "ready", profile: { id, ...other.data() } });
+        else setState({ status: "ready", profile: { ...other.data(), id } });
       })
       // Profil masqué (règles) ou erreur réseau
       .catch(() => { if (!cancelled) setState({ status: "missing" }); });

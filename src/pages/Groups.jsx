@@ -42,7 +42,7 @@ export default function Groups() {
     return onSnapshot(
       query(collection(db, "groups"), where("members", "array-contains", user.uid)),
       (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const list = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
         list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
         setGroups(list);
         setLoading(false);
@@ -183,7 +183,7 @@ function GroupView({ group, user, onBack, t, lang }) {
 
   useEffect(() => onSnapshot(
     query(collection(db, "groups", group.id, "messages"), orderBy("createdAt", "desc"), limit(MESSAGES_SHOWN)),
-    (snap) => setMessages(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) })).reverse()),
+    (snap) => setMessages(snap.docs.map((d) => ({ ...d.data({ serverTimestamps: "estimate" }), id: d.id })).reverse()),
     (error) => console.error(error)
   ), [group.id]);
 

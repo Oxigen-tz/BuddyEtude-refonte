@@ -191,7 +191,7 @@ export default function Messages() {
     const unsub = onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
       // serverTimestamps "estimate" : un message qui vient d'être envoyé a un createdAt null
       // tant que le serveur n'a pas répondu, ce qui le faisait apparaître tout en haut du fil
-      const rawMessages = snapshot.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }), _pending: d.metadata.hasPendingWrites }));
+      const rawMessages = snapshot.docs.map(d => ({ ...d.data({ serverTimestamps: "estimate" }), id: d.id, _pending: d.metadata.hasPendingWrites }));
       setMessages(rawMessages.reverse());
       setHasOlder(snapshot.size >= pageSize);
 

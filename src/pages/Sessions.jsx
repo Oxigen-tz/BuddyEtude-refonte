@@ -60,7 +60,7 @@ export default function Sessions() {
     if (!user?.uid) { setLoading(false); return; }
     const q = query(collection(db, "sessions"), where("participants", "array-contains", user.uid));
     const unsub = onSnapshot(q, (snapshot) => {
-      setSessions(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+      setSessions(snapshot.docs.map(d => ({ ...d.data(), id: d.id })));
       setLoading(false);
     }, (error) => {
       console.error("Erreur de chargement des sessions:", error);

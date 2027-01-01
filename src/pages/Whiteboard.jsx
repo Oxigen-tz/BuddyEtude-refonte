@@ -211,7 +211,7 @@ export default function Whiteboard() {
   useEffect(() => {
     if (!groupId || !user?.uid) return;
     return onSnapshot(doc(db, "groups", groupId),
-      (snap) => setGroup(snap.exists() && (snap.data().members || []).includes(user.uid) ? { id: snap.id, ...snap.data() } : null),
+      (snap) => setGroup(snap.exists() && (snap.data().members || []).includes(user.uid) ? { ...snap.data(), id: snap.id } : null),
       () => setGroup(null));
   }, [groupId, user?.uid]);
   const isValidBoard = isGroupBoard ? Boolean(group) : Boolean(members && user?.uid && members.includes(user.uid));
@@ -369,7 +369,7 @@ export default function Whiteboard() {
 
     const unsubStrokes = onSnapshot(
       query(collection(db, "whiteboards", boardId, "strokes"), orderBy("createdAt")),
-      (snap) => setStrokes(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }))),
+      (snap) => setStrokes(snap.docs.map((d) => ({ ...d.data({ serverTimestamps: "estimate" }), id: d.id }))),
       (error) => {
         console.error("Erreur de lecture du tableau:", error);
         toast.error(t('whiteboard.saveError'));

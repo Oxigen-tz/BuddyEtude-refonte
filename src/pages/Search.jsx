@@ -92,7 +92,7 @@ export default function Search() {
     getDoc(doc(db, "users", contactParam))
       .then((snap) => {
         if (!snap.exists()) return;
-        const target = { id: snap.id, ...snap.data() };
+        const target = { ...snap.data(), id: snap.id };
         if (!hasUsableProfile(target)) return;
         setRequestDialog({ profile: target, kind: "buddy", helpSubjects: [] });
         setRequestSubject("");
@@ -123,7 +123,7 @@ export default function Search() {
       qProfiles,
       (snapshot) => {
         const pList = snapshot.docs
-          .map(d => ({ id: d.id, ...d.data() }))
+          .map(d => ({ ...d.data(), id: d.id }))
           .filter(p => p.id !== user.uid)
           // On masque les profils vides ou inexploitables
           .filter(hasUsableProfile);

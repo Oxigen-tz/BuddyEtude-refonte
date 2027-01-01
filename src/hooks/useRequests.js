@@ -30,7 +30,7 @@ export function useRequests(uid) {
     let inReady = false;
     let outReady = false;
     const markReady = () => { if (inReady && outReady) setReadyUid(uid); };
-    const toList = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const toList = (snap) => snap.docs.map((d) => ({ ...d.data(), id: d.id }));
 
     const unsubIn = onSnapshot(
       query(collection(db, "requests"), where("to_uid", "==", uid)),

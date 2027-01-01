@@ -32,12 +32,12 @@ export default function Admin() {
     if (!isAdmin) { setLoading(false); return; }
     const unsubReports = onSnapshot(
       query(collection(db, "reports"), where("status", "==", "pending"), orderBy("createdAt", "desc")),
-      (snap) => { setReports(snap.docs.map((d) => ({ id: d.id, ...d.data() }))); setLoading(false); },
+      (snap) => { setReports(snap.docs.map((d) => ({ ...d.data(), id: d.id }))); setLoading(false); },
       (error) => { console.error(error); setLoading(false); }
     );
     const unsubFeedback = onSnapshot(
       query(collection(db, "feedback"), where("rating", "<=", 2)),
-      (snap) => setFeedback(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      (snap) => setFeedback(snap.docs.map((d) => ({ ...d.data(), id: d.id }))),
       (error) => console.error(error)
     );
     return () => { unsubReports(); unsubFeedback(); };

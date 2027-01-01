@@ -34,7 +34,7 @@ export default function ProfileModeration({ focusUid }) {
       getDocs(collection(db, "moderation")),
       getDocs(collection(db, "screening")).catch(() => ({ docs: [] })),
     ]);
-    setProfiles(u.docs.map((d) => ({ id: d.id, ...d.data() })));
+    setProfiles(u.docs.map((d) => ({ ...d.data(), id: d.id })));
     setMods(Object.fromEntries(m.docs.map((d) => [d.id, d.data()])));
     setScreening(Object.fromEntries(s.docs.map((d) => [d.id, d.data()])));
   };

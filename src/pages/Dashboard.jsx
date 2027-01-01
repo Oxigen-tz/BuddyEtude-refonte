@@ -81,7 +81,7 @@ export default function Dashboard() {
           setHasBuddy(true);
         }
 
-        const allSessions = sessionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const allSessions = sessionsSnap.docs.map((d) => ({ ...d.data(), id: d.id }));
         // Étape 3 du tutoriel validée dès qu'une session existe (pas seulement après un clic)
         if (allSessions.length > 0) {
           localStorage.setItem("tuto_step3", "true");

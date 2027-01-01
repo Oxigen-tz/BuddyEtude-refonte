@@ -808,12 +808,12 @@ async function runWeeklyDigest(now = Date.now()) {
 
   const newProfiles = (await db.getAll(...newUids.map((uid) => db.doc(`users/${uid}`))))
     .filter((d) => d.exists && d.get("profile_complete") === true && d.get("profile_visible") !== false && !d.get("banned"))
-    .map((d) => ({ uid: d.id, ...d.data() }));
+    .map((d) => ({ ...d.data(), uid: d.id }));
   if (!newProfiles.length) return { sent: 0 };
 
   let sent = 0;
   for (const userDoc of (await db.collection("users").where("profile_complete", "==", true).get()).docs) {
-    const me = { uid: userDoc.id, ...userDoc.data() };
+    const me = { ...userDoc.data(), uid: userDoc.id };
     if (me.banned) continue;
     let candidates = newProfiles
       .filter((p) => p.uid !== me.uid)
