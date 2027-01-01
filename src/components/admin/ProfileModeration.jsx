@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { readProfile } from "@/lib/readDoc";
 import { arrayUnion, collection, doc, getDocs, limit, query, updateDoc, writeBatch } from "firebase/firestore";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -34,7 +35,7 @@ export default function ProfileModeration({ focusUid }) {
       getDocs(collection(db, "moderation")),
       getDocs(collection(db, "screening")).catch(() => ({ docs: [] })),
     ]);
-    setProfiles(u.docs.map((d) => ({ ...d.data(), id: d.id })));
+    setProfiles(u.docs.map(readProfile));
     setMods(Object.fromEntries(m.docs.map((d) => [d.id, d.data()])));
     setScreening(Object.fromEntries(s.docs.map((d) => [d.id, d.data()])));
   };

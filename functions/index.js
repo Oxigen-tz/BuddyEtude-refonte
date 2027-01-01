@@ -812,17 +812,18 @@ async function runWeeklyDigest(now = Date.now()) {
   if (!newProfiles.length) return { sent: 0 };
 
   let sent = 0;
-  for (const userDoc of (await db.collection("users").where("profile_complete", "==", true).get()).docs) {
+  // Un profil qui pose problème ne prive pas les autres étudiants de leur résumé
+  const digestFor = async (userDoc) => {
     const me = { ...userDoc.data(), uid: userDoc.id };
-    if (me.banned) continue;
+    if (me.banned) return;
     let candidates = newProfiles
       .filter((p) => p.uid !== me.uid)
       .map((p) => ({ p, m: computeMatch(me, p) }))
       .filter(({ m }) => m.sharedSubjects.length > 0 || m.sameSchool);
-    if (!candidates.length) continue;
+    if (!candidates.length) return;
 
     const settings = await db.doc(`users/${me.uid}/private/settings`).get();
-    if (settings.exists && settings.get("weekly_digest") === false) continue;
+    if (settings.exists && settings.get("weekly_digest") === false) return;
 
     // Déjà en relation (demande ou binôme) ou bloqué dans un sens ou dans l'autre : exclu
     const related = new Set((await db.collection("requests").where("participants", "array-contains", me.uid).get())
@@ -830,10 +831,10 @@ async function runWeeklyDigest(now = Date.now()) {
     const blockRefs = candidates.flatMap(({ p }) => [db.doc(`blocks/${me.uid}_${p.uid}`), db.doc(`blocks/${p.uid}_${me.uid}`)]);
     const blocked = new Set((await db.getAll(...blockRefs)).filter((d) => d.exists).flatMap((d) => d.id.split("_")));
     candidates = candidates.filter(({ p }) => !related.has(p.uid) && !blocked.has(p.uid)).sort((a, b) => b.m.score - a.m.score);
-    if (!candidates.length) continue;
+    if (!candidates.length) return;
 
     const to = await recipientEmail(me.uid);
-    if (!to) continue;
+    if (!to) return;
     const n = candidates.length;
     const lines = [
       n === 1 ? "Un nouvel étudiant compatible avec toi s'est inscrit cette semaine :" : `${n} nouveaux étudiants compatibles avec toi se sont inscrits cette semaine :`,
@@ -845,6 +846,13 @@ async function runWeeklyDigest(now = Date.now()) {
     await sendMail(to, n === 1 ? "1 nouvel étudiant compatible cette semaine" : `${n} nouveaux étudiants compatibles cette semaine`,
       renderEmail({ title: "Les nouveaux de la semaine 👋", lines, ctaLabel: "Voir les profils", ctaPath: "/Search" }));
     sent++;
+  };
+  for (const userDoc of (await db.collection("users").where("profile_complete", "==", true).get()).docs) {
+    try {
+      await digestFor(userDoc);
+    } catch (error) {
+      logger.error("Résumé hebdomadaire non envoyé", { uid: userDoc.id, error: error.message });
+    }
   }
   return { sent };
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { readGroup, readGroupMessage } from "@/lib/readDoc";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import {
   addDoc, arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, limit, onSnapshot,
@@ -42,7 +43,7 @@ export default function Groups() {
     return onSnapshot(
       query(collection(db, "groups"), where("members", "array-contains", user.uid)),
       (snap) => {
-        const list = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+        const list = snap.docs.map(readGroup);
         list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
         setGroups(list);
         setLoading(false);
@@ -183,7 +184,7 @@ function GroupView({ group, user, onBack, t, lang }) {
 
   useEffect(() => onSnapshot(
     query(collection(db, "groups", group.id, "messages"), orderBy("createdAt", "desc"), limit(MESSAGES_SHOWN)),
-    (snap) => setMessages(snap.docs.map((d) => ({ ...d.data({ serverTimestamps: "estimate" }), id: d.id })).reverse()),
+    (snap) => setMessages(snap.docs.map(readGroupMessage).reverse()),
     (error) => console.error(error)
   ), [group.id]);
 

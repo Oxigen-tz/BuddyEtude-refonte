@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { readMessage } from "@/lib/readDoc";
 import { isSafeFileUrl } from "@/lib/sessions";
 import { db, storage } from "../firebase/config";
 import { collection, query, where, onSnapshot, addDoc, serverTimestamp, doc, getDoc, updateDoc, deleteDoc, arrayRemove, orderBy, limit } from "firebase/firestore";
@@ -191,7 +192,7 @@ export default function Messages() {
     const unsub = onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
       // serverTimestamps "estimate" : un message qui vient d'être envoyé a un createdAt null
       // tant que le serveur n'a pas répondu, ce qui le faisait apparaître tout en haut du fil
-      const rawMessages = snapshot.docs.map(d => ({ ...d.data({ serverTimestamps: "estimate" }), id: d.id, _pending: d.metadata.hasPendingWrites }));
+      const rawMessages = snapshot.docs.map(d => ({ ...readMessage(d), _pending: d.metadata.hasPendingWrites }));
       setMessages(rawMessages.reverse());
       setHasOlder(snapshot.size >= pageSize);
 

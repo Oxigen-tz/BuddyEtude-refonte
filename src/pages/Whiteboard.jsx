@@ -1,4 +1,6 @@
 import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
+import { readGroup, readStroke } from "@/lib/readDoc";
+import { isSafeFileUrl } from "@/lib/sessions";
 import { createPortal, flushSync } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { db, storage } from "../firebase/config";
@@ -211,7 +213,7 @@ export default function Whiteboard() {
   useEffect(() => {
     if (!groupId || !user?.uid) return;
     return onSnapshot(doc(db, "groups", groupId),
-      (snap) => setGroup(snap.exists() && (snap.data().members || []).includes(user.uid) ? { ...snap.data(), id: snap.id } : null),
+      (snap) => setGroup(snap.exists() && readGroup(snap).members.includes(user.uid) ? readGroup(snap) : null),
       () => setGroup(null));
   }, [groupId, user?.uid]);
   const isValidBoard = isGroupBoard ? Boolean(group) : Boolean(members && user?.uid && members.includes(user.uid));
@@ -352,7 +354,8 @@ export default function Whiteboard() {
     const unsubBoard = onSnapshot(boardRef, (snap) => {
       const data = snap.exists() ? snap.data() : {};
       setPageCount(Math.max(1, data.pageCount || 1));
-      setBackgrounds(data.backgrounds || {});
+      // Fonds : uniquement des images de notre stockage (un autre membre pouvait en faire charger d'ailleurs)
+      setBackgrounds(Object.fromEntries(Object.entries(data.backgrounds || {}).filter(([, url]) => isSafeFileUrl(url))));
       // Page supprimée par un autre membre : la première lecture sert de point de départ
       const rm = data.pageRemoval || null;
       if (seenRemovalRef.current === undefined) seenRemovalRef.current = rm?.id || null;
@@ -360,7 +363,7 @@ export default function Whiteboard() {
         seenRemovalRef.current = rm.id;
         setPageRemoval(rm);
       }
-      const image = data.image || null;
+      const image = /^data:image\//.test(data.image || "") ? data.image : null;
       if (!image) { setLegacyImage(null); return; }
       const img = new Image();
       img.onload = () => setLegacyImage(img);
@@ -369,7 +372,7 @@ export default function Whiteboard() {
 
     const unsubStrokes = onSnapshot(
       query(collection(db, "whiteboards", boardId, "strokes"), orderBy("createdAt")),
-      (snap) => setStrokes(snap.docs.map((d) => ({ ...d.data({ serverTimestamps: "estimate" }), id: d.id }))),
+      (snap) => setStrokes(snap.docs.map(readStroke).filter(Boolean)),
       (error) => {
         console.error("Erreur de lecture du tableau:", error);
         toast.error(t('whiteboard.saveError'));

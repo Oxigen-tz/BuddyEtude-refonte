@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { readFeedback, readReport } from "@/lib/readDoc";
 import { collection, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -32,12 +33,12 @@ export default function Admin() {
     if (!isAdmin) { setLoading(false); return; }
     const unsubReports = onSnapshot(
       query(collection(db, "reports"), where("status", "==", "pending"), orderBy("createdAt", "desc")),
-      (snap) => { setReports(snap.docs.map((d) => ({ ...d.data(), id: d.id }))); setLoading(false); },
+      (snap) => { setReports(snap.docs.map(readReport)); setLoading(false); },
       (error) => { console.error(error); setLoading(false); }
     );
     const unsubFeedback = onSnapshot(
       query(collection(db, "feedback"), where("rating", "<=", 2)),
-      (snap) => setFeedback(snap.docs.map((d) => ({ ...d.data(), id: d.id }))),
+      (snap) => setFeedback(snap.docs.map(readFeedback)),
       (error) => console.error(error)
     );
     return () => { unsubReports(); unsubFeedback(); };

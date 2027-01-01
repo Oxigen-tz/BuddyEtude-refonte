@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { readSession } from "@/lib/readDoc";
 import Reveal from "@/components/ui/reveal";
 import { db } from "../firebase/config";
 import { collection, query, where, onSnapshot, addDoc, updateDoc, doc, setDoc, serverTimestamp, Timestamp } from "firebase/firestore";
@@ -60,7 +61,7 @@ export default function Sessions() {
     if (!user?.uid) { setLoading(false); return; }
     const q = query(collection(db, "sessions"), where("participants", "array-contains", user.uid));
     const unsub = onSnapshot(q, (snapshot) => {
-      setSessions(snapshot.docs.map(d => ({ ...d.data(), id: d.id })));
+      setSessions(snapshot.docs.map(readSession));
       setLoading(false);
     }, (error) => {
       console.error("Erreur de chargement des sessions:", error);

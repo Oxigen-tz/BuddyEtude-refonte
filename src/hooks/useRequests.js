@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { readRequest } from "@/lib/readDoc";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "@/firebase/config";
 
@@ -30,7 +31,7 @@ export function useRequests(uid) {
     let inReady = false;
     let outReady = false;
     const markReady = () => { if (inReady && outReady) setReadyUid(uid); };
-    const toList = (snap) => snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    const toList = (snap) => snap.docs.map(readRequest);
 
     const unsubIn = onSnapshot(
       query(collection(db, "requests"), where("to_uid", "==", uid)),

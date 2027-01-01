@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { readProfile } from "@/lib/readDoc";
 import Reveal from "@/components/ui/reveal";
 import { db } from "../firebase/config";
 import { collection, query, where, onSnapshot, setDoc, doc, getDoc, limit, serverTimestamp } from "firebase/firestore";
@@ -92,7 +93,7 @@ export default function Search() {
     getDoc(doc(db, "users", contactParam))
       .then((snap) => {
         if (!snap.exists()) return;
-        const target = { ...snap.data(), id: snap.id };
+        const target = readProfile(snap);
         if (!hasUsableProfile(target)) return;
         setRequestDialog({ profile: target, kind: "buddy", helpSubjects: [] });
         setRequestSubject("");
@@ -106,7 +107,7 @@ export default function Search() {
   const [myProfile, setMyProfile] = useState(null);
   useEffect(() => {
     if (!user?.uid) return;
-    getDoc(doc(db, "users", user.uid)).then((snap) => setMyProfile(snap.exists() ? snap.data() : null)).catch(() => {});
+    getDoc(doc(db, "users", user.uid)).then((snap) => setMyProfile(snap.exists() ? readProfile(snap) : null)).catch(() => {});
   }, [user?.uid]);
 
   useEffect(() => {
@@ -123,7 +124,7 @@ export default function Search() {
       qProfiles,
       (snapshot) => {
         const pList = snapshot.docs
-          .map(d => ({ ...d.data(), id: d.id }))
+          .map(readProfile)
           .filter(p => p.id !== user.uid)
           // On masque les profils vides ou inexploitables
           .filter(hasUsableProfile);
